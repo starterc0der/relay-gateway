@@ -1,0 +1,22 @@
+{
+  "name": "relay-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "api": "node --env-file=../.env --watch src/index.ts",
+    "worker": "node --env-file=../.env --watch src/worker.ts",
+    "test": "node --env-file=../.env --test --test-force-exit test/"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.12.10",
+    "ioredis": "^6.2.0",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.1.2"
+  }
+}

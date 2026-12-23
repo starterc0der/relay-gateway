@@ -1,0 +1,143 @@
+// Shared infrastructure: config, Postgres, Redis, crypto, settings, audit.
+import pg from 'pg';
+import { Redis } from 'ioredis';
+import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+const env = (k: string, d?: string) => {
+  const v = process.env[k] ?? d;
+  if (v === undefined) throw new Error(`Missing env ${k}`);
+  return v;
+};
+
+export const config = {
+  port: Number(env('PORT', '4000')),
+  databaseUrl: env('DATABASE_URL'),
+  redisUrl: env('REDIS_URL'),
+  masterKey: env('MASTER_KEY'),
+  cookieSecure: env('COOKIE_SECURE', 'false') === 'true',
+};
+if (!/^[0-9a-f]{64}$/i.test(config.masterKey)) throw new Error('MASTER_KEY must be 64 hex chars (openssl rand -hex 32)');
+
+pg.types.setTypeParser(1700, Number); // numeric -> number
+pg.types.setTypeParser(20, Number);   // bigint -> number (counts fit in 2^53)
+export const db = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
+export const q = async <T = any>(sql: string, params: unknown[] = []) => (await db.query(sql, params)).rows as T[];
+export const q1 = async <T = any>(sql: string, params: unknown[] = []) => (await q<T>(sql, params))[0];
+
+export const redis = new Redis(config.redisUrl, { maxRetriesPerRequest: 2 });
+export const newRedis = () => new Redis(config.redisUrl); // for blocking reads / subscribers
+
+export async function migrate() {
+  await db.query(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+  await seedDefaults();
+}
+
+// ---------- crypto ----------
+const mk = Buffer.from(config.masterKey, 'hex');
+export function encrypt(plain: string) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', mk, iv);
+  const enc = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
+  return [iv, c.getAuthTag(), enc].map((b) => b.toString('base64')).join('.');
+}
+export function decrypt(blob: string) {
+  const [iv, tag, enc] = blob.split('.').map((s) => Buffer.from(s, 'base64'));
+  const d = crypto.createDecipheriv('aes-256-gcm', mk, iv);
+  d.setAuthTag(tag);
+  return Buffer.concat([d.update(enc), d.final()]).toString('utf8');
+}
+export const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
+export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString('base64url');
+
+export function hashPassword(pw: string) {
+  const salt = crypto.randomBytes(16);
+  return `${salt.toString('hex')}:${crypto.scryptSync(pw, salt, 64).toString('hex')}`;
+}
+export function verifyPassword(pw: string, stored: string | null) {
+  if (!stored) return false;
+  const [salt, hash] = stored.split(':');
+  const a = crypto.scryptSync(pw, Buffer.from(salt, 'hex'), 64);
+  return crypto.timingSafeEqual(a, Buffer.from(hash, 'hex'));
+}
+
+// RFC 6238 TOTP (SHA-1, 30 s, 6 digits) so any authenticator app works.
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+export const newTotpSecret = () => [...crypto.randomBytes(20)].map((b) => B32[b % 32]).join('');
+function totpAt(secret: string, step: number) {
+  let bits = '';
+  for (const ch of secret) bits += B32.indexOf(ch).toString(2).padStart(5, '0');
+  const key = Buffer.from(bits.match(/.{8}/g)!.map((b) => parseInt(b, 2)));
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(BigInt(step));
+  const h = crypto.createHmac('sha1', key).update(msg).digest();
+  const o = h[h.length - 1] & 15;
+  return String((h.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, '0');
+}
+export function verifyTotp(secret: string, code: string) {
+  const step = Math.floor(Date.now() / 30000);
+  return [-1, 0, 1].some((d) => totpAt(secret, step + d) === code);
+}
+export { totpAt as _totpAt };
+
+// ---------- settings ----------
+export const DEFAULT_SETTINGS: Record<string, unknown> = {
+  workspace_name: 'Relay',
+  require_2fa: false,
+  ip_allowlist: [] as string[],
+  store_bodies: false,
+  retention_days: 30,
+  default_markup_pct: 0,
+  currency: 'USD',
+  probe_interval_s: 60,
+  probe_model: 'liquid/lfm-3-1.7b:free',
+  failure_threshold: 3,
+  failure_window_s: 60,
+  cooldown_base_s: 30,
+  cooldown_max_s: 900,
+  traffic_paused: false,
+  public_base_url: '',
+};
+export async function getSettings(): Promise<Record<string, any>> {
+  const rows = await q<{ key: string; value: unknown }>('select key, value from settings');
+  return { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map((r) => [r.key, r.value])) };
+}
+export async function setSettings(patch: Record<string, unknown>) {
+  for (const [k, v] of Object.entries(patch)) {
+    if (!(k in DEFAULT_SETTINGS)) continue;
+    await q('insert into settings(key,value) values($1,$2) on conflict(key) do update set value=excluded.value', [k, JSON.stringify(v)]);
+  }
+  if ('traffic_paused' in patch) await redis.set('relay:paused', patch.traffic_paused ? '1' : '0');
+}
+
+export const audit = (actor: string, action: string, target = '') =>
+  q('insert into audit_log(actor,action,target) values($1,$2,$3)', [actor, action, target]);
+
+export const BUILTIN_RULES = [
+  { type: 'key_revoked', name: 'Key invalid or revoked', severity: 'critical', threshold: null, window_min: 0 },
+  { type: 'key_no_credits', name: 'Key out of credits', severity: 'critical', threshold: null, window_min: 0 },
+  { type: 'key_exhausted', name: 'Free daily limit reached', severity: 'warning', threshold: null, window_min: 0 },
+  { type: 'key_rate_limited', name: 'Key rate-limited repeatedly', severity: 'warning', threshold: 3, window_min: 10 },
+  { type: 'model_disabled', name: 'Model unavailable on key', severity: 'warning', threshold: null, window_min: 0 },
+  { type: 'route_exhausted', name: 'Route exhausted', severity: 'critical', threshold: 1, window_min: 5 },
+  { type: 'pool_capacity', name: 'Pool capacity low', severity: 'warning', threshold: 30, window_min: 0 },
+  { type: 'error_rate', name: 'Error-rate spike', severity: 'warning', threshold: 5, window_min: 5 },
+  { type: 'latency_p95', name: 'Latency spike', severity: 'warning', threshold: 4000, window_min: 5 },
+  { type: 'key_budget', name: 'Key budget near cap', severity: 'warning', threshold: 90, window_min: 0 },
+  { type: 'client_quota', name: 'Client quota nearly exhausted', severity: 'info', threshold: 80, window_min: 0 },
+  { type: 'monitor_down', name: 'Health monitor stopped', severity: 'critical', threshold: 3, window_min: 0 },
+];
+
+async function seedDefaults() {
+  const have = await q1<{ n: number }>('select count(*)::int n from alert_rules where builtin');
+  if (have.n === 0) {
+    for (const r of BUILTIN_RULES)
+      await q('insert into alert_rules(type,name,severity,threshold,window_min,builtin) values($1,$2,$3,$4,$5,true)', [r.type, r.name, r.severity, r.threshold, r.window_min]);
+  }
+  const s = await getSettings();
+  await redis.set('relay:paused', s.traffic_paused ? '1' : '0');
+}
+
+export const utcDay = (d = new Date()) => d.toISOString().slice(0, 10);
+export const nextUtcMidnight = (d = new Date()) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+export const utcMonth = (d = new Date()) => d.toISOString().slice(0, 7);

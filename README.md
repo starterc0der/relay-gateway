@@ -1,0 +1,121 @@
+# Relay
+
+**A self-hosted LLM key gateway.** Your apps call one OpenAI-compatible endpoint with a Relay key. Behind it, Relay spends a pool of provider keys, fails over to the next key or model inside the same request, rests keys that hit limits, and shows all of it in a live dashboard.
+
+Built for the "many free OpenRouter keys" setup: free daily limits get spread across keys, and busy free models fall through to the next one in the chain. Your app never sees the error.
+
+```
+your app ──► POST /v1/chat/completions  {"model": "smart"}
+                │
+             Relay  ── route "smart" → [model A, model B, model C]
+                │       × key pool (round robin / priority / weighted / latency / cost)
+                ▼
+            OpenRouter  (key 1, key 2, key 3 …)
+```
+
+## Features
+
+- **OpenAI-compatible API**: `/v1/chat/completions` (streaming too), `/v1/models` and `/v1/usage`. Any OpenAI SDK works if you change the base URL.
+- **Virtual models (routes)**: a name like `smart` maps to an ordered fallback chain of real models, with a strategy, max attempts and a timeout.
+- **Failover inside one request**: busy model hosts, 5xx errors and timeouts move on to the next model or key before the client ever gets an error.
+- **Key health judged from real traffic**: revoked keys are removed, rate-limited keys cool down until their reset, daily-capped keys come back at UTC midnight. Every 60 s a no-token check catches dead keys early.
+- **Free and paid tiers**: free keys only serve `:free` models. Free usage also shows an *equivalent cost* at the paid model's price.
+- **Clients**: each app gets its own Relay key, with rate limits and optional self-service through the client portal at `/portal`.
+- **Dashboard**:
+  - Overview with a live key pool (server-sent events).
+  - Usage and cost, request logs and a health monitor.
+  - Alerts, which are shown in the dashboard only and never sent anywhere.
+  - Dark and light themes.
+- **Security**: provider keys are encrypted at rest (AES-256-GCM with `MASTER_KEY`) and never shown again after you save them. Dashboard roles are owner, admin and viewer, with optional TOTP.
+- **Pluggable providers**: OpenRouter ships built in. Adding another provider means writing one adapter file.
+
+## Stack
+
+Node 26 (native TypeScript, no build step), Fastify 5, Postgres 17, Redis 7, React 18 with Vite.
+
+```
+server/   gateway, admin API, client portal, worker (health checks, usage ingest, alerts, price sync)
+web/      dashboard (React), built into web/dist and served by the API
+```
+
+## Quick start
+
+Needs **Node 26** and **Docker**.
+
+```bash
+cp .env.example .env
+# set MASTER_KEY in .env:  openssl rand -hex 32
+npm run infra                              # Postgres :5433, Redis :6380
+(cd server && npm i) && (cd web && npm i)
+npm run build                              # dashboard → web/dist
+npm run api                                # http://localhost:4000
+npm run worker                             # in a second terminal
+```
+
+Open http://localhost:4000. On a fresh install, the first visit creates the **Owner** account.
+
+To run everything in Docker instead: `npm run build && docker compose --profile app up -d --build`.
+
+For dashboard development, run `npm run web` (Vite on :5173, proxies to :4000). Run the tests with `npm test`.
+
+> ⚠️ Keep `MASTER_KEY` safe and backed up. Without it, the stored provider keys can't be decrypted.
+
+## First steps
+
+1. **Provider Keys › Add key**: paste an OpenRouter key and pick *Free* or *Paid*.
+2. **Routing & Models › New virtual model**: give it a name (e.g. `smart`) and add models in fallback order. Round robin spreads free daily limits across keys. Set **Max attempts** to the length of the chain so every model gets tried.
+3. **Clients › Create client**: copy the Relay key. It is shown only once.
+4. Call it:
+
+```bash
+curl http://localhost:4000/v1/chat/completions \
+  -H "Authorization: Bearer rl_live_..." \
+  -H "Content-Type: application/json" \
+  -d '{"model":"smart","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+Or with any OpenAI SDK:
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://localhost:4000/v1", api_key="rl_live_...")
+client.chat.completions.create(model="smart", messages=[{"role": "user", "content": "Hello"}])
+```
+
+From inside a Docker container, use `http://host.docker.internal:4000/v1`. On Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to that service.
+
+## How keys are judged
+
+| Signal | Effect |
+|---|---|
+| 401 / revoked | Removed. A manual Restore probes the key first. |
+| 402 / no credits | Removed |
+| 429 short (per minute) | Cools down until the provider's reset time; repeats back off from 30 s up to 15 min |
+| 429 free daily cap | Exhausted until the reset (UTC midnight), then back automatically |
+| 5xx / timeout | 3 in 60 s puts the key into cooldown |
+| Model host busy (502/503, upstream 429) | Next model in the chain; the key is not blamed |
+| 404 model | That model is disabled on that key only |
+| 400 / bad prompt | Returned to the client; never blamed on a key |
+
+When a key leaves cooldown it gets one 1-token probe on the probe model (set under Health Monitor › Probe settings).
+
+## Configuration
+
+| Variable | Default | Notes |
+|---|---|---|
+| `MASTER_KEY` | *required* | 64 hex chars; encrypts provider keys |
+| `DATABASE_URL` | `postgres://relay:relay@127.0.0.1:5433/relay` | |
+| `REDIS_URL` | `redis://127.0.0.1:6380` | |
+| `PORT` | `4000` | |
+| `COOKIE_SECURE` | `false` | Set `true` when the dashboard is served over HTTPS |
+
+## Adding a provider
+
+1. Implement `ProviderAdapter` in `server/src/providers/types.ts`: `chat`, `classify`, `checkKey`, `probe` and `listModels`.
+2. Register it in `server/src/providers/index.ts`.
+
+The gateway, router, health checks and UI pick it up from there.
+
+## Not built yet
+
+Prometheus/Grafana metrics, outbound alert delivery (email, Slack and so on), and a playground.

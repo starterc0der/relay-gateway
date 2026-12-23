@@ -1,0 +1,229 @@
+// Public, OpenAI-compatible API. Reads only Redis + the in-memory cache.
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import crypto from 'node:crypto';
+import { redis, sha256, getSettings, utcDay, utcMonth } from './core.ts';
+import { cache, priceOf, type ClientKeyRow, type KeyRow } from './cache.ts';
+import { plan, isFreeModel } from './router.ts';
+import { getStates, applyError, disableModel, type BreakerSettings } from './keystate.ts';
+import { adapter } from './providers/index.ts';
+import type { Classified } from './providers/types.ts';
+
+type Attempt = { key: string; keyId: number; model: string; status: number; cls?: string; message?: string; ms: number };
+
+let breaker: BreakerSettings & { failure_window_s: number } = { failure_threshold: 3, failure_window_s: 60, cooldown_base_s: 30, cooldown_max_s: 900 };
+setInterval(async () => { try { breaker = await getSettings() as any; } catch {} }, 10_000).unref();
+getSettings().then((s) => (breaker = s as any)).catch(() => {});
+
+function fail(reply: FastifyReply, status: number, code: string, message: string) {
+  return reply.code(status).send({ error: { code, message, type: code } });
+}
+
+async function authClient(req: FastifyRequest, reply: FastifyReply): Promise<ClientKeyRow | null> {
+  const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '');
+  const ck = m ? cache.clientKeys.get(sha256(m[1])) : undefined;
+  if (!ck || ck.status === 'revoked') { fail(reply, 401, 'invalid_key', 'Invalid or revoked API key'); return null; }
+  if (ck.status === 'suspended') { fail(reply, 403, 'client_suspended', 'This client is suspended'); return null; }
+  return ck;
+}
+
+const estimateTokens = (v: unknown) => Math.ceil(JSON.stringify(v ?? '').length / 4);
+
+export function registerGateway(app: FastifyInstance) {
+  app.get('/v1/models', async (req, reply) => {
+    const ck = await authClient(req, reply); if (!ck) return;
+    const data = [...cache.routes.values()].filter((r) => r.enabled && (!ck.allowed.length || ck.allowed.includes(r.name)))
+      .map((r) => ({ id: r.name, object: 'model', owned_by: 'relay' }));
+    return { object: 'list', data };
+  });
+
+  app.get('/v1/usage', async (req, reply) => {
+    const ck = await authClient(req, reply); if (!ck) return;
+    const used = Number(await redis.get(`quota:${ck.clientId}:${utcMonth()}`)) || 0;
+    return { month: utcMonth(), tokens_used: used, token_quota: ck.quota };
+  });
+
+  app.post('/v1/chat/completions', async (req, reply) => {
+    const requestId = 'req_' + crypto.randomBytes(9).toString('base64url');
+    reply.header('X-Relay-Request-Id', requestId);
+    const started = Date.now();
+    const ck = await authClient(req, reply); if (!ck) return;
+    const body = (req.body ?? {}) as any;
+
+    if ((await redis.get('relay:paused')) === '1') return fail(reply, 503, 'traffic_paused', 'Relay is paused by the operator');
+    if (!body || typeof body.model !== 'string' || !Array.isArray(body.messages)) return fail(reply, 400, 'bad_request', 'model and messages are required');
+
+    const route = cache.routes.get(body.model);
+    if (!route || !route.enabled || (ck.allowed.length && !ck.allowed.includes(route.name)))
+      return fail(reply, 404, 'model_not_found', `Model '${body.model}' is not available to this key`);
+
+    // Rate limit and quota (Redis counters, checked before spending anything)
+    if (ck.rpm) {
+      const k = `rl:${ck.clientId}:${Math.floor(Date.now() / 60000)}`;
+      const n = await redis.incr(k); if (n === 1) await redis.expire(k, 61);
+      if (n > ck.rpm) return fail(reply.header('Retry-After', String(60 - new Date().getUTCSeconds())), 429, 'rate_limited', `Rate limit of ${ck.rpm} requests/min exceeded`);
+    }
+    if (ck.quota && (Number(await redis.get(`quota:${ck.clientId}:${utcMonth()}`)) || 0) >= ck.quota)
+      return fail(reply, 429, 'quota_exceeded', 'Monthly token quota exceeded');
+
+    const day = utcDay();
+    const [states, rr, freeRaw, latRaw] = await Promise.all([
+      getStates(),
+      redis.incr(`rr:${route.name}`),
+      cache.keys.length ? redis.mget(cache.keys.map((k) => `fd:${k.id}:${day}`)) : Promise.resolve([]),
+      redis.hgetall('lat'),
+    ]);
+    const freeUsed = new Map(cache.keys.map((k, i) => [k.id, Number(freeRaw[i]) || 0]));
+    const latency = new Map(Object.entries(latRaw).map(([k, v]) => [Number(k), Number(v)]));
+    const steps = plan({ route, keys: cache.keys, states, disabled: cache.disabled, freeUsed, latency, prices: cache.prices, rr });
+
+    const stream = body.stream === true;
+    const deadline = started + route.timeout_ms;
+    const attempts: Attempt[] = [];
+    const tried = new Set<number>(); // keys ruled out for this request by a key-level error
+    let lastErr: Classified | null = null;
+
+    const emit = async (e: { status: string; http: number; cls?: string | null; key?: KeyRow; model?: string; tin?: number; tout?: number; estimated?: boolean }) => {
+      const tin = e.tin ?? 0, tout = e.tout ?? 0;
+      const { cost, listCost } = e.key && e.model ? priceOf(e.key.provider, e.model, tin, tout) : { cost: 0, listCost: 0 };
+      const ev = {
+        request_id: requestId, at: new Date(started).toISOString(), client_id: ck.clientId, client_key_id: ck.keyId, route: route.name,
+        provider: e.key?.provider ?? null, model: e.model ?? null, key_id: e.key?.id ?? null, attempts: attempts.length, attempt_log: attempts,
+        status: e.status, http_status: e.http, error_class: e.cls ?? null, latency_ms: Date.now() - started,
+        tokens_in: tin, tokens_out: tout, cost, list_cost: listCost, estimated: !!e.estimated, stream,
+      };
+      const p = redis.pipeline().xadd('stream:usage', 'MAXLEN', '~', '1000000', '*', 'e', JSON.stringify(ev));
+      if (tin + tout) p.incrby(`quota:${ck.clientId}:${utcMonth()}`, tin + tout).expire(`quota:${ck.clientId}:${utcMonth()}`, 40 * 86400);
+      await p.exec();
+    };
+
+    const onKeyError = async (key: KeyRow, model: string, err: Classified) => {
+      // a busy model host or a missing model is not the key's fault: the same key may still serve the next model in the chain
+      if (err.cls !== 'upstream' && err.cls !== 'model') tried.add(key.id);
+      if (err.cls === 'model') await disableModel(key.id, model, err.message);
+      else await applyError(key.id, err, breaker);
+    };
+
+    outer: for (const step of steps) {
+      for (const key of step.keys) {
+        if (attempts.length >= route.max_attempts || Date.now() >= deadline) break outer;
+        if (tried.has(key.id)) continue;
+        const a = adapter(key.provider);
+        const t0 = Date.now();
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), deadline - Date.now());
+        const upstreamBody = { ...body, model: step.target.model, ...(stream ? { stream_options: { ...(body.stream_options ?? {}), include_usage: true } } : {}) };
+        if (isFreeModel(step.target.model)) await redis.pipeline().incr(`fd:${key.id}:${day}`).expire(`fd:${key.id}:${day}`, 2 * 86400).exec();
+        const record = (status: number, err?: Classified) =>
+          attempts.push({ key: key.label, keyId: key.id, model: step.target.model, status, cls: err?.cls, message: err?.message, ms: Date.now() - t0 });
+
+        try {
+          const res = await a.chat(key.secret, upstreamBody, ctrl.signal);
+          if (!stream || !res.ok) {
+            const text = await res.text();
+            clearTimeout(timer);
+            let j: any; try { j = JSON.parse(text); } catch { j = text; }
+            if (!res.ok || j?.error || !j?.choices) {
+              const err = a.classify(j?.error?.code ?? res.status, res.headers, j);
+              record(err.status, err); lastErr = err;
+              if (err.cls === 'client') {
+                await emit({ status: 'failed', http: err.status, cls: 'client', key, model: step.target.model });
+                return reply.code(err.status >= 400 && err.status < 500 ? err.status : 400).send({ error: { code: 'bad_request', message: err.message, type: 'bad_request' } });
+              }
+              await onKeyError(key, step.target.model, err);
+              if (err.cls === 'upstream' || err.cls === 'model') continue outer; // next target
+              continue;
+            }
+            record(200);
+            const tin = j.usage?.prompt_tokens, tout = j.usage?.completion_tokens;
+            const estimated = tin == null;
+            await redis.hset('lat', String(key.id), String(Date.now() - t0));
+            await emit({ status: attempts.length > 1 ? 'failed_over' : 'success', http: 200, key, model: step.target.model, tin: tin ?? estimateTokens(body.messages), tout: tout ?? estimateTokens(j.choices), estimated });
+            return reply.send(j);
+          }
+
+          // Streaming: fail over only until the first real chunk is sent.
+          const out = await pipeStream(res, reply, (status, errBody) => a.classify(status, res.headers, errBody));
+          clearTimeout(timer);
+          if (!out.committed) {
+            const err = out.error!;
+            record(err.status, err); lastErr = err;
+            await onKeyError(key, step.target.model, err);
+            if (err.cls === 'upstream' || err.cls === 'model') continue outer;
+            continue;
+          }
+          record(out.error ? out.error.status : 200, out.error ?? undefined);
+          if (out.error) await onKeyError(key, step.target.model, out.error);
+          else await redis.hset('lat', String(key.id), String(Date.now() - t0));
+          await emit({
+            status: out.error ? 'failed' : attempts.length > 1 ? 'failed_over' : 'success', http: 200, cls: out.error?.cls, key, model: step.target.model,
+            tin: out.usage?.prompt_tokens ?? estimateTokens(body.messages), tout: out.usage?.completion_tokens ?? Math.ceil(out.chars / 4), estimated: !out.usage,
+          });
+          return;
+        } catch (e: any) {
+          clearTimeout(timer);
+          const err: Classified = { cls: 'provider', status: e.name === 'AbortError' ? 408 : 0, message: e.name === 'AbortError' ? 'timeout' : e.message };
+          record(err.status, err); lastErr = err;
+          await onKeyError(key, step.target.model, err);
+        }
+      }
+    }
+
+    await emit({ status: 'failed', http: 503, cls: lastErr?.cls ?? 'route_exhausted' });
+    if (reply.sent || reply.raw.headersSent) return;
+    await redis.xadd('stream:events', 'MAXLEN', '~', '100000', '*', 'e', JSON.stringify({ kind: 'route_exhausted', route: route.name, cls: lastErr?.cls ?? null, at: Date.now() }));
+    return fail(reply, 503, 'route_exhausted', 'No healthy upstream could serve this request. Please retry shortly.');
+  });
+}
+
+/**
+ * Reads an upstream SSE response. Buffers until the first real chunk; if an
+ * error arrives first, nothing is sent and the caller can try another key.
+ */
+async function pipeStream(res: Response, reply: FastifyReply, classify: (status: number, body: any) => Classified) {
+  const out = { committed: false, error: null as Classified | null, usage: null as any, chars: 0 };
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  const pending: string[] = [];
+  const write = (s: string) => reply.raw.write(s);
+  const commit = () => {
+    reply.hijack();
+    reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Relay-Request-Id': String(reply.getHeader('X-Relay-Request-Id')) });
+    out.committed = true;
+    pending.splice(0).forEach(write);
+  };
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i: number;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const event = buf.slice(0, i + 2); buf = buf.slice(i + 2);
+        const data = event.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
+        if (!data) { if (out.committed) write(event); continue; } // comments / keep-alives
+        if (data !== '[DONE]') {
+          let j: any; try { j = JSON.parse(data); } catch { j = null; }
+          if (j?.error) {
+            out.error = classify(Number(j.error.code) || 500, j);
+            if (!out.committed) { await reader.cancel().catch(() => {}); return out; }
+            write(event); break;
+          }
+          if (j?.usage) out.usage = j.usage;
+          for (const c of j?.choices ?? []) out.chars += (c.delta?.content ?? '').length;
+        }
+        if (!out.committed) { pending.push(event); commit(); } else write(event);
+      }
+    }
+    if (!out.committed) { // stream ended with nothing useful
+      out.error = { cls: 'provider', status: 502, message: 'Empty stream from upstream' };
+      return out;
+    }
+  } catch (e: any) {
+    if (!out.committed) { out.error = { cls: 'provider', status: 0, message: e.message }; return out; }
+    out.error = { cls: 'provider', status: 0, message: e.message };
+    write(`data: ${JSON.stringify({ error: { code: 'upstream_error', message: 'Upstream stream failed' } })}\n\n`);
+  }
+  reply.raw.end();
+  return out;
+}

@@ -1,0 +1,116 @@
+/* Micro-interactions. One easing family, short durations; everything is off under reduced motion. */
+.rl { --ease: cubic-bezier(.2,.7,.2,1); --fast: 140ms; --mid: 260ms; }
+
+/* Controls: smooth hover, tactile press, visible keyboard focus */
+.rl .btn, .rl .ibtn, .rl .chip, .rl .seg button, .rl .nav, .rl .tab, .rl .linkbtn, .rl .search, .rl .av, .rl .fcard.clickable, .rl a.fcard {
+  transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease), color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease), opacity var(--fast);
+}
+.rl .btn:not(:disabled):active, .rl .ibtn:not(:disabled):active, .rl .chip:active, .rl .seg button:active, .rl .av:active { transform: scale(.96); }
+.rl .btn.pri:not(:disabled):hover, .rl .btn.acc:not(:disabled):hover { box-shadow: 0 6px 18px -6px var(--accln); }
+.rl .btn:disabled, .rl .ibtn:disabled { cursor: not-allowed; opacity: .45; }
+.rl .btn .ic, .rl .ibtn .ic { transition: transform var(--mid) var(--ease); }
+.rl .btn:hover .ic, .rl .ibtn:hover .ic { transform: translateY(-1px); }
+.rl .ibtn[aria-label="Toggle theme"]:hover .ic { transform: rotate(40deg); }
+.rl .po:hover .r .ic { transform: translateX(2px); }
+.rl .nav:not(.on):hover { background: var(--hover); color: var(--tx); }
+.rl .nav .ic { transition: transform var(--mid) var(--ease); }
+.rl .nav:hover .ic { transform: scale(1.12); }
+.rl .nav.on::before { animation: rl-grow-y var(--mid) var(--ease) both; transform-origin: center; }
+.rl .tab.on { animation: rl-fade var(--mid) var(--ease); }
+.rl a.fcard:hover, .rl .fcard.clickable:hover { border-color: var(--line2); transform: translateY(-1px); }
+.rl :focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 6px; }
+
+/* Switch knob slides */
+.rl .sw { transition: background-color var(--mid) var(--ease); }
+.rl .sw::after { transition: left var(--mid) var(--ease), background-color var(--mid) var(--ease), width var(--fast) var(--ease); }
+.rl .sw:active::after { width: 18px; }
+.rl .sw.on:active::after { left: 10px; }
+
+/* Brand mark: the standby route "flows" on hover (failover meaning) */
+.rl .brand .logo .standby { transition: stroke-dashoffset 1.2s linear; }
+.rl .brand:hover .logo .standby { stroke-dashoffset: -19; }
+
+/* Tables and lists */
+.rl .tbl td { transition: background-color var(--fast) var(--ease); }
+.rl .al { transition: background-color var(--fast) var(--ease); }
+.rl .al.clickable:hover { background: var(--hover); }
+.rl .po { transition: background-color var(--fast); }
+
+/* Bars and progress fill in */
+.rl .bar i, .rl .tbar i, .rl .stack i { transform-origin: left center; animation: rl-grow-x 700ms var(--ease) both; transition: width 500ms var(--ease); }
+.rl .blist .bl:nth-child(2) i { animation-delay: 40ms } .rl .blist .bl:nth-child(3) i { animation-delay: 80ms }
+.rl .blist .bl:nth-child(4) i { animation-delay: 120ms } .rl .blist .bl:nth-child(5) i { animation-delay: 160ms }
+.rl .blist .bl:nth-child(n+6) i { animation-delay: 200ms }
+.rl .blist .bl { transition: opacity var(--fast); }
+.rl .blist:hover .bl:not(:hover) { opacity: .55; }
+
+/* Charts */
+.rl svg .draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: rl-draw 900ms var(--ease) forwards; }
+.rl svg .area { animation: rl-fade 900ms var(--ease) both; animation-delay: 250ms; }
+.rl svg .grow { transform-box: fill-box; transform-origin: bottom; animation: rl-grow-y 520ms var(--ease) both; transition: opacity var(--fast); }
+.rl svg .dim { opacity: .3; }
+.rl svg .guide { stroke: var(--line2); stroke-dasharray: 3 3; }
+.rl svg .tipbox { fill: var(--raise); stroke: var(--line2); }
+.rl svg .tiptext { fill: var(--tx); font-size: 11px; }
+.rl svg .tipmuted { fill: var(--tx3); font-size: 10.5px; }
+.rl svg .hot { animation: rl-pop var(--mid) var(--ease) both; }
+.rl svg.sp .end { animation: rl-ping 1.4s var(--ease) 700ms both; transform-box: fill-box; transform-origin: center; }
+
+/* Trend numbers: new values roll in, deltas nudge */
+.rl .tick { display: inline-block; animation: rl-roll 420ms var(--ease) both; }
+.rl .dl .ic { animation: rl-nudge 600ms var(--ease) 200ms both; }
+.rl .kpi { transition: border-color var(--mid) var(--ease), transform var(--mid) var(--ease), box-shadow var(--mid) var(--ease); }
+.rl .kpi:hover { transform: translateY(-2px); border-color: var(--line2); }
+.rl .kpi .l .ic { transition: transform var(--mid) var(--ease); }
+.rl .kpi:hover .l .ic { transform: rotate(-8deg) scale(1.06); }
+
+/* Key tiles: hover lift, smooth tooltip, pulse when a key changes state */
+.rl .tile { transition: transform var(--fast) var(--ease), border-color var(--mid), background-color var(--mid); animation: rl-pop 380ms var(--ease) both; }
+.rl .tile:hover { transform: translateY(-2px); }
+.rl .tile.changed::after { content: ''; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; animation: rl-ring 900ms var(--ease) both; }
+.rl .tile .tip, .rl .tile:hover .tip, .rl .tile:focus-within .tip { display: flex; }
+.rl .tile .tip { opacity: 0; visibility: hidden; transform: translateY(-4px); transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease), visibility var(--fast); pointer-events: none; }
+.rl .tile:hover .tip, .rl .tile:focus-within .tip { opacity: 1; visibility: visible; transform: none; }
+.rl .bdg { animation: rl-pop 300ms var(--ease) both; }
+
+/* Overlays */
+.rl .scrim { animation: rl-fade 200ms ease-out both; }
+.rl .drawer { animation: rl-slide-in 300ms var(--ease) both; }
+.rl .modal { animation: rl-modal 240ms var(--ease) both; }
+.rl .pal { animation: rl-drop 200ms var(--ease) both; }
+.rl .toast { animation: rl-toast 320ms var(--ease) both; }
+.rl .tip { animation: rl-fade 140ms ease-out both; }
+.rl .callout, .rl .secret { animation: rl-rise 300ms var(--ease) both; }
+
+/* Page enter: sections fade up with a small stagger */
+.rl .page > :not(.scrim, .drawer, .modal) { animation: rl-rise 380ms var(--ease) backwards; }
+.rl .page > *:nth-child(2) { animation-delay: 40ms } .rl .page > *:nth-child(3) { animation-delay: 80ms }
+.rl .page > *:nth-child(4) { animation-delay: 120ms } .rl .page > *:nth-child(5) { animation-delay: 160ms }
+.rl .page > *:nth-child(n+6) { animation-delay: 200ms }
+.rl .page > :is(.scrim, .drawer, .modal) { animation-delay: 0s }
+/* each section's rise animation makes its own stacking layer, so lift the hovered one or its tooltips slide under the next card; overlays stay fixed */
+.rl .page > :not(.scrim, .drawer, .modal):hover, .rl .page > :not(.scrim, .drawer, .modal):focus-within { position: relative; z-index: 2; }
+
+/* Skeleton shimmer */
+.rl .skel { background: linear-gradient(90deg, var(--raise) 0%, var(--hover) 50%, var(--raise) 100%); background-size: 200% 100%; animation: rl-shimmer 1.2s linear infinite; }
+
+@keyframes rl-fade { from { opacity: 0 } }
+@keyframes rl-rise { from { opacity: 0; transform: translateY(8px) } }
+@keyframes rl-roll { from { opacity: 0; transform: translateY(.35em) } }
+@keyframes rl-grow-x { from { transform: scaleX(0) } }
+@keyframes rl-grow-y { from { transform: scaleY(0) } }
+@keyframes rl-draw { to { stroke-dashoffset: 0 } }
+@keyframes rl-pop { from { opacity: 0; transform: scale(.94) } }
+@keyframes rl-ping { 0% { transform: scale(1) } 40% { transform: scale(2.2); opacity: .5 } 100% { transform: scale(1); opacity: 1 } }
+@keyframes rl-nudge { 0% { transform: translateY(3px); opacity: 0 } 60% { transform: translateY(-1px); opacity: 1 } }
+@keyframes rl-ring { from { box-shadow: 0 0 0 0 var(--flash) } to { box-shadow: 0 0 0 8px transparent } }
+@keyframes rl-slide-in { from { transform: translateX(40px); opacity: 0 } }
+@keyframes rl-modal { from { opacity: 0; transform: translateY(8px) scale(.97) } }
+@keyframes rl-drop { from { opacity: 0; transform: translateY(-8px) } }
+@keyframes rl-toast { from { opacity: 0; transform: translateY(12px) scale(.98) } }
+@keyframes rl-shimmer { to { background-position: -200% 0 } }
+
+@media (prefers-reduced-motion: reduce) {
+  .rl *, .rl *::before, .rl *::after { animation: none !important; transition: none !important; }
+  .rl svg .draw { stroke-dashoffset: 0; }
+}

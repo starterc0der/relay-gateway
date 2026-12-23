@@ -1,0 +1,12 @@
+{
+  "name": "relay",
+  "private": true,
+  "scripts": {
+    "infra": "docker compose up -d postgres redis",
+    "api": "npm --prefix server run api",
+    "worker": "npm --prefix server run worker",
+    "web": "npm --prefix web run dev",
+    "build": "npm --prefix web run build",
+    "test": "npm --prefix server test"
+  }
+}

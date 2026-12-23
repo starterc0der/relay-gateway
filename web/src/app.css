@@ -1,0 +1,71 @@
+/* App-level additions on top of the design system (design.css). */
+html, body, #root { height: 100%; margin: 0; }
+body { background: #121417; }
+#root > .rl { min-height: 100vh; }
+.rl .main { min-width: 0; }
+/* Overlays are page-relative in the mockups; in the app they cover the viewport. */
+.rl .scrim, .rl .drawer, .rl .modal, .rl .pal { position: fixed; }
+.rl .drawer .db { overflow: auto; }
+.rl .modal { max-width: calc(100vw - 32px); }
+.rl .tile .tip { display: none; }
+.rl .tile:hover .tip, .rl .tile:focus-within .tip { display: flex; }
+.rl .toasts { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; gap: 8px; }
+.rl .clickable { cursor: pointer; }
+.rl tr.clickable:hover td { background: var(--hover); }
+.rl .err-box { padding: 24px; color: var(--down); }
+.rl .center-page { flex: 1; display: flex; align-items: center; justify-content: center; padding: 32px 16px; min-height: 100vh; }
+.rl .auth-card { width: 400px; max-width: 100%; }
+.rl input[type=checkbox] { accent-color: var(--acc); }
+.rl .linkbtn { background: none; border: 0; padding: 0; color: var(--acc); cursor: pointer; font: inherit; }
+.rl .grid-cell { width: 8px; height: 18px; border-radius: 2px; display: inline-block; }
+.rl .probe-grid { display: flex; gap: 2px; flex-wrap: nowrap; overflow: hidden; }
+@media (max-width: 900px) {
+  .rl .side { position: fixed; z-index: 50; top: 0; bottom: 0; left: 0; transform: translateX(-100%); transition: transform .2s; }
+  .rl.nav-open .side { transform: none; }
+  .rl .menu-btn { display: inline-flex !important; }
+  .rl .top .seg, .rl .top .live span { display: none; }
+  .rl .pal { left: 16px; right: 16px; width: auto; margin-left: 0; }
+}
+.rl .menu-btn { display: none; }
+/* Theme switch: the new theme is revealed by an expanding circle (see setTheme in main.tsx). */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(root) { z-index: 1; }
+::view-transition-new(root) { z-index: 2; }
+/* Real data has variable widths: size table columns by content, scroll the wrapper. */
+.rl table.tbl { table-layout: auto; }
+.rl .inp:focus-within { border-color: var(--acc); box-shadow: 0 0 0 3px var(--accbg); }
+/* Sidebar stays full height while the page scrolls. */
+.rl .side { position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+@media (max-width: 900px) { .rl .side { position: fixed; height: auto; } }
+/* Table headers are sticky; the design made them transparent, so scrolled rows showed through. Cards and drawers share --cardbg. */
+.rl .tbl th { background: var(--cardbg); z-index: 1; }
+/* Fallback chain: numbered vertical rail, as in the Routing design */
+.rl .chain-step { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 14px; }
+.rl .chain-rail { display: flex; flex-direction: column; align-items: center; }
+.rl .chain-num { width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 600; background: var(--raise); border: 1px solid var(--line2); color: var(--tx); }
+.rl .chain-num.add { background: none; border-style: dashed; color: var(--tx3); margin-top: 8px; }
+.rl .chain-line { flex: 1; width: 0; border-left: 2px dashed var(--line2); margin: 4px 0; min-height: 12px; }
+.rl .chain-sep { width: 1px; height: 16px; background: var(--line2); margin: 0 4px; }
+.rl .chain-btn { width: 26px; padding: 0; justify-content: center; }
+.rl .chain-key { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border: 1px solid var(--line2); border-radius: 999px; background: var(--bg); font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: var(--tx2); }
+.rl .chain-add { border-style: dashed; background: transparent; flex-direction: row; align-items: center; justify-content: center; gap: 8px; color: var(--tx2); height: 44px; padding: 0 12px; }
+.rl .chain-tier .inp { height: 24px; padding: 0 8px 0 10px; gap: 6px; border: 1px solid var(--line2); border-radius: 7px; background: transparent; color: var(--tx2); transition: border-color var(--fast, 120ms), color var(--fast, 120ms); }
+.rl .chain-tier .inp:hover { border-color: var(--tx3); color: var(--tx); }
+.rl .chain-tier .inp { width: auto; font-size: 12px; }
+/* Tell the browser the theme, so native scrollbars and form controls match it */
+.rl { color-scheme: dark; }
+.rl.light { color-scheme: light; }
+/* Custom dropdown (Select in lib.tsx), in the design's popover style */
+.rl .inp.sel { width: 100%; font: inherit; text-align: left; cursor: pointer; color: var(--tx); transition: border-color var(--fast, 120ms), background-color var(--fast, 120ms); }
+.rl .inp.sel:hover { border-color: var(--tx3); }
+.rl .inp.sel.open { border-color: var(--line2); background: var(--raise); }
+.rl .inp.sel:focus-visible { border-color: var(--foln); outline: none; box-shadow: 0 0 0 3px var(--fobg); }
+.rl .inp.sel .sel-v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl .inp.sel > .ic { flex: none; color: var(--tx3); transition: transform var(--mid, 200ms) var(--ease, ease-out); }
+.rl .inp.sel.open > .ic { transform: rotate(180deg); }
+.rl .sel-list { position: fixed; z-index: 60; margin: 0; padding: 4px; list-style: none; max-height: 280px; overflow: auto; background: var(--raise); border: 1px solid var(--line2); border-radius: 12px; box-shadow: var(--shadow); font-size: 13px; animation: rl-drop 160ms var(--ease, ease-out) both; }
+.rl .sel-list li { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--tx2); cursor: pointer; white-space: nowrap; }
+.rl .sel-list li > span { flex: 1; }
+.rl .sel-list li.act { background: var(--hover); color: var(--tx); }
+.rl .sel-list li[aria-selected="true"] { color: var(--tx); font-weight: 500; }
+.rl .sel-list li[aria-selected="true"] .ic { color: var(--acc); }

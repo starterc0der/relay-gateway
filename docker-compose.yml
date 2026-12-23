@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: relay
+      POSTGRES_PASSWORD: relay
+      POSTGRES_DB: relay
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "relay"], interval: 5s }
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:6380:6379"]
+    volumes: [redisdata:/data]
+  api:
+    build: { context: ., dockerfile: server/Dockerfile }
+    command: ["node", "src/index.ts"]
+    env_file: .env
+    environment: { DATABASE_URL: "postgres://relay:relay@postgres:5432/relay", REDIS_URL: "redis://redis:6379" }
+    ports: ["4000:4000"]
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_started } }
+    profiles: ["app"]
+  worker:
+    build: { context: ., dockerfile: server/Dockerfile }
+    command: ["node", "src/worker.ts"]
+    env_file: .env
+    environment: { DATABASE_URL: "postgres://relay:relay@postgres:5432/relay", REDIS_URL: "redis://redis:6379" }
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_started } }
+    profiles: ["app"]
+volumes: { pgdata: {}, redisdata: {} }

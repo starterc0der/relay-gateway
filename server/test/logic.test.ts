@@ -1,0 +1,88 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { classifyOpenRouter } from '../src/providers/openrouter.ts';
+import { decide, cooldownMs } from '../src/keystate.ts';
+import { plan } from '../src/router.ts';
+import { _totpAt, verifyTotp, encrypt, decrypt } from '../src/core.ts';
+import { ipAllowed } from '../src/admin/util.ts';
+
+const H = (h: Record<string, string>) => new Headers(h);
+const S = { failure_threshold: 3, cooldown_base_s: 30, cooldown_max_s: 900 };
+
+test('OpenRouter errors map to the right class', () => {
+  assert.equal(classifyOpenRouter(401, null, { error: { code: 401, message: 'No auth' } }).cls, 'auth');
+  assert.equal(classifyOpenRouter(402, null, { error: { code: 402, message: 'Insufficient credits' } }).cls, 'credits');
+  assert.equal(classifyOpenRouter(400, null, { error: { code: 400, message: 'context length exceeded' } }).cls, 'client');
+  assert.equal(classifyOpenRouter(403, null, { error: { code: 403, message: 'flagged', metadata: { error_type: 'content_policy_violation' } } }).cls, 'client');
+  assert.equal(classifyOpenRouter(404, null, { error: { code: 404, message: 'No endpoints found' } }).cls, 'model');
+  assert.equal(classifyOpenRouter(502, null, {}).cls, 'upstream');
+  assert.equal(classifyOpenRouter(500, null, {}).cls, 'provider');
+  // upstream provider rate limit is not the key's fault
+  assert.equal(classifyOpenRouter(429, null, { error: { code: 429, message: 'x is temporarily rate-limited upstream', metadata: { provider_name: 'Chutes' } } }).cls, 'upstream');
+  // short 429 with reset header -> cooldown until reset
+  const soon = Date.now() + 20_000;
+  const rl = classifyOpenRouter(429, H({ 'x-ratelimit-reset': String(soon) }), { error: { code: 429, message: 'Rate limit exceeded: free-models-per-min' } });
+  assert.equal(rl.cls, 'rate_limit'); assert.equal(rl.untilMs, soon);
+  // daily cap
+  const dl = classifyOpenRouter(429, H({ 'x-ratelimit-reset': String(Date.now() + 5 * 3600e3) }), { error: { code: 429, message: 'Rate limit exceeded: free-models-per-day' } });
+  assert.equal(dl.cls, 'daily_exhausted'); assert.ok(dl.untilMs! > Date.now() + 3600e3);
+});
+
+test('circuit breaker decisions', () => {
+  const now = 1_000_000;
+  assert.deepEqual(decide({ cls: 'auth', status: 401, message: '' }, undefined, 0, S, now), { s: 'removed', reason: 'invalid_key' });
+  assert.equal(decide({ cls: 'client', status: 400, message: '' }, undefined, 0, S, now), null); // bad prompt never blamed on key
+  assert.equal(decide({ cls: 'upstream', status: 502, message: '' }, undefined, 0, S, now), null);
+  assert.equal(decide({ cls: 'provider', status: 500, message: '' }, undefined, 2, S, now), null); // below threshold
+  const c = decide({ cls: 'provider', status: 500, message: '' }, undefined, 3, S, now)!;
+  assert.equal(c.s, 'cooling'); assert.equal(c.until, now + 30_000); assert.equal(c.step, 0);
+  // failed probe doubles the wait
+  const c2 = decide({ cls: 'provider', status: 500, message: '' }, { s: 'probing', step: 0, at: now }, Infinity, S, now)!;
+  assert.equal(c2.until, now + 60_000); assert.equal(c2.step, 1);
+  assert.equal(cooldownMs(10, S), 900_000); // capped at 15 min
+  const ex = decide({ cls: 'daily_exhausted', status: 429, message: '', untilMs: now + 5000 }, undefined, 0, S, now)!;
+  assert.equal(ex.s, 'exhausted'); assert.equal(ex.until, now + 5000);
+  // 429 with a short reset: first time waits for the reset, repeats back off further
+  const r1 = decide({ cls: 'rate_limit', status: 429, message: '', untilMs: now + 5000 }, undefined, 0, S, now)!;
+  assert.equal(r1.until, now + 5000);
+  const r2 = decide({ cls: 'rate_limit', status: 429, message: '', untilMs: now + 5000 }, { s: 'probing', step: 1, at: now }, 0, S, now)!;
+  assert.equal(r2.until, now + 120_000); assert.equal(r2.step, 2);
+});
+
+const key = (id: number, o: any = {}) => ({ id, provider: 'openrouter', label: `k${id}`, tier: 'free', priority: 1, weight: 1, tags: [], secret: 's', freeLimit: 50, ...o });
+const route = (o: any = {}) => ({ id: 1, name: 'smart', strategy: 'priority', max_attempts: 3, timeout_ms: 30000, enabled: true,
+  targets: [{ position: 0, provider: 'openrouter', model: 'a/free-model:free', key_tier: 'any', key_tag: null }, { position: 1, provider: 'openrouter', model: 'b/paid-model', key_tier: 'any', key_tag: null }], ...o });
+const base = (o: any = {}) => ({ route: route(), keys: [key(1), key(2), key(3, { tier: 'paid' })], states: new Map(), disabled: new Map(), freeUsed: new Map(), latency: new Map(), prices: new Map(), rr: 0, ...o });
+
+test('router skips unhealthy, exhausted and free-on-paid keys', () => {
+  const steps = plan(base({ states: new Map([[1, { s: 'cooling', at: 0 }]]), freeUsed: new Map([[2, 50]]) }) as any);
+  assert.deepEqual(steps[0].keys.map((k) => k.id), [3]); // 1 cooling, 2 over its free daily cap
+  assert.deepEqual(steps[0].skipped.map((s) => s.reason), ['cooling', 'free daily limit reached']);
+  assert.deepEqual(steps[1].keys.map((k) => k.id), [3]); // free keys never sent to a paid model
+});
+
+test('round robin among equal priority, lower priority first', () => {
+  const keys = [key(1), key(2), key(3, { priority: 2 })];
+  assert.deepEqual(plan(base({ keys, rr: 0 }) as any)[0].keys.map((k) => k.id), [1, 2, 3]);
+  assert.deepEqual(plan(base({ keys, rr: 1 }) as any)[0].keys.map((k) => k.id), [2, 1, 3]);
+  assert.deepEqual(plan(base({ keys, rr: 1, route: route({ strategy: 'round_robin' }) }) as any)[0].keys.map((k) => k.id), [2, 3, 1]);
+});
+
+test('disabled model on a key is skipped only for that model', () => {
+  const steps = plan(base({ disabled: new Map([[1, new Set(['a/free-model:free'])]]) }) as any);
+  assert.ok(!steps[0].keys.find((k) => k.id === 1));
+});
+
+test('TOTP matches RFC 6238 test vector and crypto round-trips', () => {
+  // RFC 6238 SHA-1 secret "12345678901234567890" = base32 GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ, T=59s -> 94287082 (last 6: 287082)
+  assert.equal(_totpAt('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', 1), '287082');
+  assert.equal(verifyTotp('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', '000000'), false);
+  assert.equal(decrypt(encrypt('sk-or-v1-secret')), 'sk-or-v1-secret');
+});
+
+test('IP allowlist', () => {
+  assert.ok(ipAllowed('1.2.3.4', []));
+  assert.ok(ipAllowed('203.0.113.9', ['203.0.113.0/24']));
+  assert.ok(!ipAllowed('198.51.100.1', ['203.0.113.0/24']));
+  assert.ok(ipAllowed('::ffff:203.0.113.9', ['203.0.113.0/24']));
+});
