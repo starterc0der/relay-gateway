@@ -2,6 +2,7 @@
 // Pure function so the dashboard's Simulate button and tests use the same logic.
 import type { KeyRow, RouteRow, TargetRow, Price } from './cache.ts';
 import type { KeyState } from './keystate.ts';
+import { providers } from './providers/index.ts';
 
 export interface PlanInput {
   route: RouteRow;
@@ -17,7 +18,7 @@ export interface PlanInput {
 export interface Skip { keyId: number; label: string; reason: string }
 export interface PlanStep { target: TargetRow; keys: KeyRow[]; skipped: Skip[] }
 
-export const isFreeModel = (model: string) => model.endsWith(':free');
+export const isFreeModel = (provider: string, model: string) => providers[provider]?.isFreeModel?.(model) ?? false;
 
 export function plan(i: PlanInput): PlanStep[] {
   const rnd = i.random ?? Math.random;
@@ -34,11 +35,11 @@ export function plan(i: PlanInput): PlanStep[] {
       if (t.key_tier !== 'any' && k.tier !== t.key_tier) return false;
       if (t.key_tag && !k.tags.includes(t.key_tag)) return false;
       // A free key has no credits: a paid model would 402 and wrongly remove it.
-      if (k.tier === 'free' && !isFreeModel(t.model)) return false;
+      if (k.tier === 'free' && !isFreeModel(t.provider, t.model)) return false;
       const st = i.states.get(k.id)?.s ?? 'healthy';
       if (st !== 'healthy') return skip(st);
       if (i.disabled.get(k.id)?.has(t.model)) return skip('model disabled on key');
-      if (isFreeModel(t.model) && (i.freeUsed.get(k.id) ?? 0) >= k.freeLimit) return skip('free daily limit reached');
+      if (isFreeModel(t.provider, t.model) && (i.freeUsed.get(k.id) ?? 0) >= k.freeLimit) return skip('free daily limit reached');
       return true;
     });
     return { target: t, keys: order(ok, i.route.strategy, i.rr, i.latency, rnd), skipped };

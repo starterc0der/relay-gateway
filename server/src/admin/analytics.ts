@@ -64,7 +64,7 @@ export function registerAnalytics(r: FastifyInstance) {
          from usage_events where at >= $1 and at < $2 and model is not null group by 1,2 order by 3 desc`, [rg.from, rg.to]),
       q(`select a->>'cls' cls, count(*)::int n from usage_events u, jsonb_array_elements(u.attempt_log) a
          where u.at >= $1 and u.at < $2 and a->>'cls' is not null group by 1 order by 2 desc`, [rg.from, rg.to]),
-      q(`select id, type, severity, title, status, subject_type, subject_id, opened_at, acked_by, resolved_at from alerts order by opened_at desc limit 10`),
+      q(`select id, type, severity, title, status, subject_type, subject_id, opened_at, acked_by, resolved_at from alerts order by opened_at desc limit 5`),
       q(`select severity, count(*)::int n from alerts where status='open' and (snoozed_until is null or snoozed_until < now()) group by 1`),
     ]);
     const live60 = fill(throughput, { ...rg, from: new Date(Date.now() - 59 * 60e3), to: new Date(), bucketMs: 60e3, bucket: '1 minute' }, { success: 0, failed_over: 0, failed: 0, p95: null } as any);

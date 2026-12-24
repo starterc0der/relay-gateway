@@ -146,10 +146,10 @@ export function AddKeyDrawer({ onClose, onSaved }: { onClose: () => void; onSave
     <Field label="1 · Provider"><Select label="Provider" value={f.provider} onChange={set('provider')} options={(providers ?? [{ id: 'openrouter', name: 'OpenRouter' }]).map((p) => ({ v: p.id, l: p.name }))} /></Field>
     <div className="row" style={{ gap: 12 }}>
       <Field label="Label" style={{ flex: 1 }} hint="Letters, digits, dash. e.g. or-free-01"><Input mono value={f.label} onChange={(v) => set('label')(v.replace(/\s/g, '-'))} placeholder="or-free-01" /></Field>
-      <Field label="Tier" style={{ flex: 1 }} hint={f.tier === 'free' ? 'Only used for :free models' : 'Used for any model'}><Seg label="Tier" value={f.tier} onChange={set('tier')} options={[{ v: 'free', l: 'Free' }, { v: 'paid', l: 'Paid' }]} /></Field>
+      <Field label="Tier" style={{ flex: 1 }} hint={f.tier !== 'free' ? 'Used for any model' : f.provider === 'groq' ? 'Every Groq model, within Groq’s free limits' : 'Only used for :free models'}><Seg label="Tier" value={f.tier} onChange={set('tier')} options={[{ v: 'free', l: 'Free' }, { v: 'paid', l: 'Paid' }]} /></Field>
     </div>
     <Field label="2 · API key" hint={f.secret ? `After saving, Relay shows only …${f.secret.slice(-4)}.` : 'Paste once. It is never shown again.'}>
-      <div className="inp mono"><Icon n="key" /><input type="password" autoComplete="off" value={f.secret} onChange={(e) => { set('secret')(e.target.value.trim()); setTest(null); }} placeholder="sk-or-v1-…" aria-label="API key" /></div>
+      <div className="inp mono"><Icon n="key" /><input type="password" autoComplete="off" value={f.secret} onChange={(e) => { set('secret')(e.target.value.trim()); setTest(null); }} placeholder={f.provider === 'groq' ? 'gsk_…' : 'sk-or-v1-…'} aria-label="API key" /></div>
     </Field>
     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
       <button className="btn" disabled={f.secret.length < 8 || test?.pending} onClick={doTest}><Icon n="flask" />Test connection</button>

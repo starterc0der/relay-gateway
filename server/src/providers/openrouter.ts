@@ -35,6 +35,8 @@ export function classifyOpenRouter(status: number, h: Headers | null, body: any)
 export const openrouter: ProviderAdapter = {
   id: 'openrouter',
   name: 'OpenRouter',
+  isFreeModel: (model) => model.endsWith(':free'),
+  freeDailyLimit: 50,
 
   chat(secret, body, signal) {
     return fetch(`${BASE}/chat/completions`, { method: 'POST', headers: headers(secret), body: JSON.stringify(body), signal });

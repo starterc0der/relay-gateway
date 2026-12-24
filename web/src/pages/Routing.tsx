@@ -61,14 +61,14 @@ export function Routing() {
 
 function RouteEditor({ route, onSaved }: { route: any; onSaved: () => void }) {
   const [targets, setTargets] = useState<any[]>(route.targets.map((t: any) => ({ provider: t.provider, model: t.model, key_tier: t.key_tier, key_tag: t.key_tag ?? '' })));
-  const [s, setS] = useState({ strategy: route.strategy, max_attempts: String(route.max_attempts), timeout_s: String(route.timeout_ms / 1000), description: route.description, enabled: route.enabled });
+  const [s, setS] = useState({ strategy: route.strategy, max_attempts: String(route.max_attempts), timeout_s: String(route.timeout_ms / 1000), first_s: route.first_token_ms ? String(route.first_token_ms / 1000) : '', description: route.description, enabled: route.enabled });
   const [adding, setAdding] = useState(false);
   const { run, busy } = useAction();
   const dirty = JSON.stringify(targets) !== JSON.stringify(route.targets.map((t: any) => ({ provider: t.provider, model: t.model, key_tier: t.key_tier, key_tag: t.key_tag ?? '' })))
-    || s.strategy !== route.strategy || Number(s.max_attempts) !== route.max_attempts || Number(s.timeout_s) * 1000 !== route.timeout_ms || s.description !== route.description || s.enabled !== route.enabled;
+    || s.strategy !== route.strategy || Number(s.max_attempts) !== route.max_attempts || Number(s.timeout_s) * 1000 !== route.timeout_ms || (s.first_s ? Number(s.first_s) * 1000 : null) !== (route.first_token_ms ?? null) || s.description !== route.description || s.enabled !== route.enabled;
   const move = (i: number, d: number) => { const t = [...targets]; [t[i], t[i + d]] = [t[i + d], t[i]]; setTargets(t); };
   const save = async () => {
-    const ok = await run(() => api(`/api/admin/routes/${route.id}`, { method: 'PATCH', body: { targets: targets.map((t) => ({ ...t, key_tag: t.key_tag || null })), strategy: s.strategy, max_attempts: Number(s.max_attempts), timeout_ms: Math.round(Number(s.timeout_s) * 1000), description: s.description, enabled: s.enabled } }), `Saved ${route.name}`);
+    const ok = await run(() => api(`/api/admin/routes/${route.id}`, { method: 'PATCH', body: { targets: targets.map((t) => ({ ...t, key_tag: t.key_tag || null })), strategy: s.strategy, max_attempts: Number(s.max_attempts), timeout_ms: Math.round(Number(s.timeout_s) * 1000), first_token_ms: s.first_s.trim() ? Math.round(Number(s.first_s) * 1000) : null, description: s.description, enabled: s.enabled } }), `Saved ${route.name}`);
     if (ok) onSaved();
   };
   const del = async () => { if (confirm(`Delete virtual model ${route.name}? Clients calling it will get 404.`) && await run(() => api(`/api/admin/routes/${route.id}`, { method: 'DELETE' }), `Deleted ${route.name}`)) onSaved(); };
@@ -109,7 +109,7 @@ function RouteEditor({ route, onSaved }: { route: any; onSaved: () => void }) {
           <button className="fcard clickable chain-add" onClick={() => setAdding(true)}><Icon n="plus" /><span>Add fallback</span></button>
         </div>
       </div>
-      <p className="t3" style={{ marginTop: 12, fontSize: 12 }}>Relay tries targets top to bottom. If every key of a target is unavailable, or the model host is down, it moves to the next. Use the arrows to reorder. Free-tier keys only serve models ending in <span className="mono">:free</span>.</p>
+      <p className="t3" style={{ marginTop: 12, fontSize: 12 }}>Relay tries targets top to bottom. If every key of a target is unavailable, or the model host is down, it moves to the next. Use the arrows to reorder. Free-tier OpenRouter keys only serve models ending in <span className="mono">:free</span>; free Groq keys serve every Groq model.</p>
     </Card>
 
     <Card title={<>Route settings: <span className="mono">{route.name}</span></>} sub="applies to this virtual model">
@@ -123,7 +123,8 @@ function RouteEditor({ route, onSaved }: { route: any; onSaved: () => void }) {
         </Field>
         <div className="row" style={{ gap: 12 }}>
           <Field label="Max attempts" style={{ flex: 1 }}><Input mono value={s.max_attempts} onChange={(v) => setS({ ...s, max_attempts: v })} unit="attempts" /></Field>
-          <Field label="Request timeout" style={{ flex: 1 }}><Input mono value={s.timeout_s} onChange={(v) => setS({ ...s, timeout_s: v })} unit="seconds" /></Field>
+          <Field label="Request timeout" style={{ flex: 1 }} hint="Whole request; a streamed answer that has started is never cut"><Input mono value={s.timeout_s} onChange={(v) => setS({ ...s, timeout_s: v })} unit="seconds" /></Field>
+          <Field label="First token within" style={{ flex: 1 }} hint="Streaming only. Slower tries move to the next model. Empty = off"><Input mono value={s.first_s} onChange={(v) => setS({ ...s, first_s: v.replace(/[^\d.]/g, '') })} placeholder="off" unit="seconds" /></Field>
           <Field label="Enabled" style={{ flex: 1 }}><div style={{ height: 34, display: 'flex', alignItems: 'center' }}><Switch on={s.enabled} onChange={(v) => setS({ ...s, enabled: v })} label="Route enabled" /></div></Field>
         </div>
         <Field label="Description"><Input value={s.description} onChange={(v) => setS({ ...s, description: v })} placeholder="What this model is for" /></Field>
@@ -172,7 +173,7 @@ function ModelPicker({ taken, onClose, onPick }: { taken: string[]; onClose: () 
     </div>
     {!data ? <Loading /> : !models.length ? <Empty icon="search" title="No models match" text={data.total ? '' : 'The catalog syncs from the provider when the worker starts. Use Model catalog › Sync now.'} /> :
       <div className="tw"><table className="tbl dense"><thead><tr><th>Model</th><th className="r" style={{ width: 1 }}>Context</th><th className="r" style={{ width: 1 }}>In $/1M</th><th className="r" style={{ width: 1 }}>Out $/1M</th><th style={{ width: 1 }} /></tr></thead>
-        <tbody>{models.map((m: any) => <tr key={m.model}><td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}><span className="mono fg">{m.model}</span><span className="sub">{m.name}{m.is_free && m.ref_model ? ` · paid twin ${m.ref_model}` : ''}</span></td>
+        <tbody>{models.map((m: any) => <tr key={m.model}><td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}><span className="mono fg">{m.model}</span><span className="sub">{PROVIDER_NAME[m.provider] ?? m.provider} · {m.name}{m.is_free && m.ref_model ? ` · paid twin ${m.ref_model}` : ''}</span></td>
           <td className="r n t2">{m.context_length ? `${Math.round(m.context_length / 1000)}k` : '—'}</td><td className="r n">{m.is_free ? 'free' : fmtUsd(m.input_per_m)}</td><td className="r n">{m.is_free ? 'free' : fmtUsd(m.output_per_m)}</td>
           <td className="r"><button className="btn sm" onClick={() => onPick(m)}>Add</button></td></tr>)}</tbody></table></div>}
     <div className="hr" />

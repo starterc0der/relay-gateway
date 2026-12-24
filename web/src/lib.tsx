@@ -142,7 +142,7 @@ export function stateView(state: string, reason?: string | null): StateView {
   }
 }
 export const PROVIDER_COLOR = (p: string) => `var(--p${(Math.abs([...p].reduce((h, c) => h * 31 + c.charCodeAt(0), 7)) % 5) + 1})`;
-export const PROVIDER_NAME: Record<string, string> = { openrouter: 'OpenRouter', openai: 'OpenAI', anthropic: 'Anthropic' };
+export const PROVIDER_NAME: Record<string, string> = { openrouter: 'OpenRouter', groq: 'Groq', openai: 'OpenAI', anthropic: 'Anthropic' };
 export const ERROR_LABEL: Record<string, { label: string; icon: string }> = {
   rate_limit: { label: '429 rate limited', icon: 'timer' },
   daily_exhausted: { label: 'Free daily limit', icon: 'timer' },

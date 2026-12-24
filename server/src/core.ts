@@ -30,6 +30,9 @@ export const newRedis = () => new Redis(config.redisUrl); // for blocking reads 
 
 export async function migrate() {
   await db.query(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+  // backfill keys saved before secret_hash existed; an existing duplicate keeps null (allowed by the unique index)
+  for (const k of await q('select id, secret_enc from provider_keys where secret_hash is null'))
+    await q('update provider_keys set secret_hash=$2 where id=$1', [k.id, secretHash(decrypt(k.secret_enc))]).catch(() => {});
   await seedDefaults();
 }
 
@@ -47,6 +50,7 @@ export function decrypt(blob: string) {
   d.setAuthTag(tag);
   return Buffer.concat([d.update(enc), d.final()]).toString('utf8');
 }
+export const secretHash = (secret: string) => crypto.createHmac('sha256', mk).update(secret).digest('hex');
 export const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString('base64url');
 

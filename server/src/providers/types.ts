@@ -45,6 +45,12 @@ export interface ModelInfo {
 export interface ProviderAdapter {
   id: string;
   name: string;
+  /** Models a free-tier key may call. Default: none (OpenRouter-style free keys get 402 on paid models). */
+  isFreeModel?(model: string): boolean;
+  /** Model for the 1-token probe; falls back to the Probe model setting. */
+  probeModel?: string;
+  /** Account-wide daily cap on free-model requests, if the provider has one. */
+  freeDailyLimit?: number;
   /** Raw upstream call in OpenAI chat format. Body is passed through. */
   chat(secret: string, body: unknown, signal: AbortSignal): Promise<Response>;
   /** Map a failed response (or an error chunk inside a 200) to a Relay error class. */
@@ -54,5 +60,5 @@ export interface ProviderAdapter {
   /** One tiny real completion, used when a key comes off cooldown. */
   probe(secret: string, model: string): Promise<{ ok: boolean; status: number; latencyMs: number; error?: Classified }>;
   /** Model catalog with prices, used for cost and "equivalent cost". */
-  listModels(): Promise<ModelInfo[]>;
+  listModels(secret?: string): Promise<ModelInfo[]>;
 }

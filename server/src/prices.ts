@@ -1,11 +1,13 @@
-import { q } from './core.ts';
+import { q, q1, decrypt } from './core.ts';
 import { providers } from './providers/index.ts';
 
 /** Pull each provider's model catalog into model_prices, keeping manual overrides. */
 export async function syncPrices() {
   let n = 0;
   for (const p of Object.values(providers)) {
-    const models = await p.listModels();
+    // some catalogs (Groq) need a key; one provider failing must not stop the others
+    const k = await q1('select secret_enc from provider_keys where provider=$1 order by id limit 1', [p.id]);
+    const models = await p.listModels(k && decrypt(k.secret_enc)).catch((e) => (console.error('prices', p.id, e.message), []));
     for (const m of models) {
       await q(
         `insert into model_prices(provider,model,name,input_per_m,output_per_m,context_length,is_free,ref_model,updated_at)

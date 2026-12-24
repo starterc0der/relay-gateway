@@ -1,10 +1,11 @@
 // In-memory snapshot of config the gateway needs, refreshed in the background
 // so the request path never waits on Postgres.
 import { q, decrypt, redis } from './core.ts';
+import { providers } from './providers/index.ts';
 
 export interface KeyRow { id: number; provider: string; label: string; tier: 'free' | 'paid'; priority: number; weight: number; tags: string[]; secret: string; freeLimit: number }
 export interface TargetRow { position: number; provider: string; model: string; key_tier: 'free' | 'paid' | 'any'; key_tag: string | null }
-export interface RouteRow { id: number; name: string; strategy: string; max_attempts: number; timeout_ms: number; enabled: boolean; targets: TargetRow[] }
+export interface RouteRow { id: number; name: string; strategy: string; max_attempts: number; timeout_ms: number; first_token_ms: number | null; enabled: boolean; targets: TargetRow[] }
 export interface ClientKeyRow { keyId: number; clientId: number; clientName: string; status: string; allowed: string[]; quota: number | null; rpm: number | null; markup: number | null }
 export interface Price { in: number; out: number; isFree: boolean; ref: string | null }
 
@@ -23,7 +24,7 @@ export async function refresh() {
   const keys = await q('select id, provider, label, tier, priority, weight, tags, secret_enc, meta from provider_keys');
   cache.keys = keys.map((k) => {
     if (!secrets.has(k.secret_enc)) secrets.set(k.secret_enc, decrypt(k.secret_enc));
-    return { id: k.id, provider: k.provider, label: k.label, tier: k.tier, priority: k.priority, weight: k.weight, tags: k.tags, secret: secrets.get(k.secret_enc)!, freeLimit: k.meta?.freeDaily?.limit ?? 50 };
+    return { id: k.id, provider: k.provider, label: k.label, tier: k.tier, priority: k.priority, weight: k.weight, tags: k.tags, secret: secrets.get(k.secret_enc)!, freeLimit: k.meta?.freeDaily?.limit ?? providers[k.provider]?.freeDailyLimit ?? Infinity };
   });
 
   const routes = await q('select * from routes');

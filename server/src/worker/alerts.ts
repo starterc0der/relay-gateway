@@ -80,13 +80,14 @@ export async function onEvent(ev: any) {
   }
   if (ev.kind === 'route_exhausted')
   {
-    // the last error says why: busy model hosts are not a key problem, so don't tell the operator to add keys
+    // the last error says why: a slow model or busy hosts are not a key problem, so don't tell the operator to add keys
     const hostBusy = ev.cls === 'upstream' || ev.cls === 'model';
-    return openAlert({ type: 'route_exhausted', subjectType: 'route', subjectId: ev.route,
-      title: hostBusy ? `Route ${ev.route} exhausted: model hosts busy` : `Route ${ev.route} exhausted: no healthy key could answer`,
-      detail: hostBusy
-        ? `A request to '${ev.route}' got 503: every model it tried was busy or unavailable at the host. Your keys are fine. Raise Max attempts so more of the chain is tried, or add models from other hosts.`
-        : `A client request to '${ev.route}' failed on every key in the fallback chain and got 503 route_exhausted.` });
+    const [why, detail] = ev.timedOut
+      ? ['out of time', `A request to '${ev.route}' got 503: the route's time limit ran out while a model was still answering, before the rest of the fallback chain could be tried. Your keys are fine. Raise the route Timeout, or put faster models first.`]
+      : hostBusy
+        ? ['model hosts busy', `A request to '${ev.route}' got 503: every model it tried was busy or unavailable at the host. Your keys are fine. Raise Max attempts so more of the chain is tried, or add models from other hosts.`]
+        : ['no healthy key could answer', `A client request to '${ev.route}' failed on every key in the fallback chain and got 503 route_exhausted.`];
+    return openAlert({ type: 'route_exhausted', subjectType: 'route', subjectId: ev.route, title: `Route ${ev.route} exhausted: ${why}`, detail });
   }
 }
 

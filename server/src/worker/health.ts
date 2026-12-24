@@ -43,9 +43,9 @@ export async function checkKey(k: any, st: KeyState | undefined, settings: any) 
 
 /** One real 1-token request. Pass -> healthy; fail -> cooling with a doubled wait. */
 export async function probeKey(k: any, st: KeyState | undefined, settings: any) {
-  const model = settings.probe_model as string;
+  const model = adapter(k.provider).probeModel ?? (settings.probe_model as string);
   await setState(k.id, { s: 'probing', reason: 'cooldown_ended', step: st?.step ?? 0 });
-  if (isFreeModel(model)) await redis.pipeline().incr(`fd:${k.id}:${utcDay()}`).expire(`fd:${k.id}:${utcDay()}`, 2 * 86400).exec();
+  if (isFreeModel(k.provider, model)) await redis.pipeline().incr(`fd:${k.id}:${utcDay()}`).expire(`fd:${k.id}:${utcDay()}`, 2 * 86400).exec();
   const r = await adapter(k.provider).probe(decrypt(k.secret_enc), model);
   await record(k.id, 'probe', r.ok, r.latencyMs, r.status, r.error?.message);
   if (r.ok) return setState(k.id, { s: 'healthy', reason: 'probe_ok' });

@@ -1,10 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { EventEmitter } from 'node:events';
-import { q, q1, redis, newRedis, encrypt, audit, utcDay, getSettings } from '../core.ts';
+import { q, q1, redis, newRedis, encrypt, secretHash, audit, utcDay, getSettings } from '../core.ts';
 import { getStates, setState, type KeyState } from '../keystate.ts';
 import { providers, adapter } from '../providers/index.ts';
 import { checkKey, deleteKeyState } from '../worker/health.ts';
 import { bad, notFound } from './util.ts';
+import { syncPrices } from '../prices.ts';
 
 const pub = (k: any) => { const { secret_enc, ...rest } = k; return rest; };
 
@@ -104,15 +105,19 @@ export function registerKeys(r: FastifyInstance) {
     if (secret.length < 8) throw bad('Paste the full API key');
     if (!b.label || !/^[\w.-]{1,40}$/.test(b.label)) throw bad('Label: letters, digits, dot, dash or underscore (max 40)');
     if (await q1('select 1 from provider_keys where label=$1', [b.label])) throw bad('A key with this label already exists');
+    const hash = secretHash(secret);
+    const dup = await q1('select label from provider_keys where provider=$1 and secret_hash=$2', [b.provider, hash]);
+    if (dup) throw bad(`This API key is already added as "${dup.label}"`);
     const k = await q1(
-      `insert into provider_keys(provider,label,secret_enc,last4,tier,priority,weight,monthly_budget,tags,status)
-       values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,
+      `insert into provider_keys(provider,label,secret_enc,last4,tier,priority,weight,monthly_budget,tags,status,secret_hash)
+       values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning *`,
       [b.provider, b.label, encrypt(secret), secret.slice(-4), b.tier === 'paid' ? 'paid' : 'free', Number(b.priority) || 1, Number(b.weight) || 1,
-        b.monthly_budget ? Number(b.monthly_budget) : null, (b.tags ?? []).filter(Boolean), b.addToPool === false ? 'paused' : 'healthy'],
+        b.monthly_budget ? Number(b.monthly_budget) : null, (b.tags ?? []).filter(Boolean), b.addToPool === false ? 'paused' : 'healthy', hash],
     );
     await setState(k.id, { s: b.addToPool === false ? 'paused' : 'healthy', reason: 'added' });
     await audit(req.admin!.email, 'Added key', k.label);
     void checkKey(k, undefined, await getSettings()).catch(() => {});
+    if (!(await q1('select 1 from model_prices where provider=$1 limit 1', [k.provider]))) void syncPrices().catch(() => {}); // first key of a provider: load its catalog
     return pub(k);
   });
 
@@ -189,7 +194,10 @@ export function registerKeys(r: FastifyInstance) {
   action('rotate', async (k, b, who) => {
     const secret = String(b.secret ?? '').trim();
     if (secret.length < 8) throw bad('Paste the new API key');
-    await q('update provider_keys set secret_enc=$2, last4=$3, meta = meta || jsonb_build_object(\'rotatedAt\', now()) where id=$1', [k.id, encrypt(secret), secret.slice(-4)]);
+    const hash = secretHash(secret);
+    const dup = await q1('select label from provider_keys where provider=$1 and secret_hash=$2 and id<>$3', [k.provider, hash, k.id]);
+    if (dup) throw bad(`This API key is already added as "${dup.label}"`);
+    await q('update provider_keys set secret_enc=$2, last4=$3, secret_hash=$4, meta = meta || jsonb_build_object(\'rotatedAt\', now()) where id=$1', [k.id, encrypt(secret), secret.slice(-4), hash]);
     await setState(k.id, { s: 'cooling', reason: `rotated by ${who}`, until: Date.now(), step: 0 });
     await audit(who, 'Rotated key', k.label);
   });

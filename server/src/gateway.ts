@@ -110,9 +110,13 @@ export function registerGateway(app: FastifyInstance) {
         const a = adapter(key.provider);
         const t0 = Date.now();
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), deadline - Date.now());
+        // streaming: a try that sends no first token within first_token_ms is dropped for the next model; once it streams, no limit cuts it off
+        const cap = stream && route.first_token_ms ? Math.min(deadline, t0 + route.first_token_ms) : deadline;
+        let slow = false;
+        const timer = setTimeout(() => { slow = cap < deadline; ctrl.abort(); }, cap - Date.now());
+        const slowErr: Classified = { cls: 'upstream', status: 408, message: `no first token within ${(route.first_token_ms ?? 0) / 1000}s` };
         const upstreamBody = { ...body, model: step.target.model, ...(stream ? { stream_options: { ...(body.stream_options ?? {}), include_usage: true } } : {}) };
-        if (isFreeModel(step.target.model)) await redis.pipeline().incr(`fd:${key.id}:${day}`).expire(`fd:${key.id}:${day}`, 2 * 86400).exec();
+        if (isFreeModel(key.provider, step.target.model)) await redis.pipeline().incr(`fd:${key.id}:${day}`).expire(`fd:${key.id}:${day}`, 2 * 86400).exec();
         const record = (status: number, err?: Classified) =>
           attempts.push({ key: key.label, keyId: key.id, model: step.target.model, status, cls: err?.cls, message: err?.message, ms: Date.now() - t0 });
 
@@ -123,7 +127,7 @@ export function registerGateway(app: FastifyInstance) {
             clearTimeout(timer);
             let j: any; try { j = JSON.parse(text); } catch { j = text; }
             if (!res.ok || j?.error || !j?.choices) {
-              const err = a.classify(j?.error?.code ?? res.status, res.headers, j);
+              const err = a.classify(Number(j?.error?.code) || res.status, res.headers, j);
               record(err.status, err); lastErr = err;
               if (err.cls === 'client') {
                 await emit({ status: 'failed', http: err.status, cls: 'client', key, model: step.target.model });
@@ -142,10 +146,11 @@ export function registerGateway(app: FastifyInstance) {
           }
 
           // Streaming: fail over only until the first real chunk is sent.
-          const out = await pipeStream(res, reply, (status, errBody) => a.classify(status, res.headers, errBody));
+          // shortcut: a stream that stalls after its first token stays open until the client gives up; add an idle timeout if that shows up
+          const out = await pipeStream(res, reply, (status, errBody) => a.classify(status, res.headers, errBody), () => clearTimeout(timer));
           clearTimeout(timer);
           if (!out.committed) {
-            const err = out.error!;
+            const err = slow ? slowErr : out.error!;
             record(err.status, err); lastErr = err;
             await onKeyError(key, step.target.model, err);
             if (err.cls === 'upstream' || err.cls === 'model') continue outer;
@@ -161,16 +166,17 @@ export function registerGateway(app: FastifyInstance) {
           return;
         } catch (e: any) {
           clearTimeout(timer);
-          const err: Classified = { cls: 'provider', status: e.name === 'AbortError' ? 408 : 0, message: e.name === 'AbortError' ? 'timeout' : e.message };
+          const err: Classified = slow ? slowErr : { cls: 'provider', status: e.name === 'AbortError' ? 408 : 0, message: e.name === 'AbortError' ? 'timeout' : e.message };
           record(err.status, err); lastErr = err;
           await onKeyError(key, step.target.model, err);
+          if (slow) continue outer; // slow model, not a bad key
         }
       }
     }
 
     await emit({ status: 'failed', http: 503, cls: lastErr?.cls ?? 'route_exhausted' });
     if (reply.sent || reply.raw.headersSent) return;
-    await redis.xadd('stream:events', 'MAXLEN', '~', '100000', '*', 'e', JSON.stringify({ kind: 'route_exhausted', route: route.name, cls: lastErr?.cls ?? null, at: Date.now() }));
+    await redis.xadd('stream:events', 'MAXLEN', '~', '100000', '*', 'e', JSON.stringify({ kind: 'route_exhausted', route: route.name, cls: lastErr?.cls ?? null, timedOut: Date.now() >= deadline, at: Date.now() }));
     return fail(reply, 503, 'route_exhausted', 'No healthy upstream could serve this request. Please retry shortly.');
   });
 }
@@ -179,7 +185,7 @@ export function registerGateway(app: FastifyInstance) {
  * Reads an upstream SSE response. Buffers until the first real chunk; if an
  * error arrives first, nothing is sent and the caller can try another key.
  */
-async function pipeStream(res: Response, reply: FastifyReply, classify: (status: number, body: any) => Classified) {
+async function pipeStream(res: Response, reply: FastifyReply, classify: (status: number, body: any) => Classified, onCommit: () => void) {
   const out = { committed: false, error: null as Classified | null, usage: null as any, chars: 0 };
   const reader = res.body!.getReader();
   const dec = new TextDecoder();
@@ -190,6 +196,7 @@ async function pipeStream(res: Response, reply: FastifyReply, classify: (status:
     reply.hijack();
     reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Relay-Request-Id': String(reply.getHeader('X-Relay-Request-Id')) });
     out.committed = true;
+    onCommit();
     pending.splice(0).forEach(write);
   };
   try {

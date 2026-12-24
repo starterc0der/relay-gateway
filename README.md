@@ -17,7 +17,8 @@ your app ──► POST /v1/chat/completions  {"model": "smart"}
 
 - **OpenAI-compatible API**: `/v1/chat/completions` (streaming too), `/v1/models` and `/v1/usage`. Any OpenAI SDK works if you change the base URL.
 - **Virtual models (routes)**: a name like `smart` maps to an ordered fallback chain of real models, with a strategy, max attempts and a timeout.
-- **Failover inside one request**: busy model hosts, 5xx errors and timeouts move on to the next model or key before the client ever gets an error.
+- **Failover inside one request**: busy model hosts, 5xx errors and timeouts move on to the next model or key before the client ever gets an error. An optional *First token within* limit drops a streamed try that is slow to start. A stream that has started is never cut off.
+- **Duplicate keys refused**: the same API key can't be added twice (checked with a keyed hash, never the plain key).
 - **Key health judged from real traffic**: revoked keys are removed, rate-limited keys cool down until their reset, daily-capped keys come back at UTC midnight. Every 60 s a no-token check catches dead keys early.
 - **Free and paid tiers**: free keys only serve `:free` models. Free usage also shows an *equivalent cost* at the paid model's price.
 - **Clients**: each app gets its own Relay key, with rate limits and optional self-service through the client portal at `/portal`.
@@ -27,7 +28,7 @@ your app ──► POST /v1/chat/completions  {"model": "smart"}
   - Alerts, which are shown in the dashboard only and never sent anywhere.
   - Dark and light themes.
 - **Security**: provider keys are encrypted at rest (AES-256-GCM with `MASTER_KEY`) and never shown again after you save them. Dashboard roles are owner, admin and viewer, with optional TOTP.
-- **Pluggable providers**: OpenRouter ships built in. Adding another provider means writing one adapter file.
+- **Providers**: OpenRouter and Groq are built in, and both can serve the same route. Adding another provider means writing one adapter file.
 
 ## Stack
 
@@ -62,7 +63,7 @@ For dashboard development, run `npm run web` (Vite on :5173, proxies to :4000). 
 
 ## First steps
 
-1. **Provider Keys › Add key**: paste an OpenRouter key and pick *Free* or *Paid*.
+1. **Provider Keys › Add key**: paste an OpenRouter or Groq key and pick *Free* or *Paid*. Free OpenRouter keys only serve `:free` models. Free Groq keys serve every Groq model, within Groq's rate limits.
 2. **Routing & Models › New virtual model**: give it a name (e.g. `smart`) and add models in fallback order. Round robin spreads free daily limits across keys. Set **Max attempts** to the length of the chain so every model gets tried.
 3. **Clients › Create client**: copy the Relay key. It is shown only once.
 4. Call it:

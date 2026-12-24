@@ -1,8 +1,9 @@
 import type { ProviderAdapter } from './types.ts';
 import { openrouter } from './openrouter.ts';
+import { groq } from './groq.ts';
 
 // Register new providers here (e.g. anthropic, openai). Nothing else needs to change.
-export const providers: Record<string, ProviderAdapter> = { openrouter };
+export const providers: Record<string, ProviderAdapter> = { openrouter, groq };
 
 export function adapter(id: string) {
   const a = providers[id];

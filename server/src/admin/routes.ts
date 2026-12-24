@@ -90,8 +90,10 @@ export function registerRoutes(r: FastifyInstance) {
     const ma = b.max_attempts ?? rt.max_attempts, to = b.timeout_ms ?? rt.timeout_ms;
     if (ma < 1 || ma > 10) throw bad('Max attempts must be 1-10');
     if (to < 1000 || to > 300000) throw bad('Timeout must be 1-300 s');
-    await q('update routes set description=$2, strategy=$3, max_attempts=$4, timeout_ms=$5, enabled=$6 where id=$1',
-      [id, b.description ?? rt.description, b.strategy ?? rt.strategy, ma, to, b.enabled ?? rt.enabled]);
+    const ft = b.first_token_ms !== undefined ? b.first_token_ms : rt.first_token_ms;
+    if (ft != null && !(Number.isInteger(ft) && ft >= 1000 && ft <= 120000)) throw bad('First token limit must be 1-120 s, or empty for none');
+    await q('update routes set description=$2, strategy=$3, max_attempts=$4, timeout_ms=$5, enabled=$6, first_token_ms=$7 where id=$1',
+      [id, b.description ?? rt.description, b.strategy ?? rt.strategy, ma, to, b.enabled ?? rt.enabled, ft]);
     if (b.targets) await saveTargets(id, validTargets(b.targets));
     await audit(req.admin!.email, b.targets ? 'Changed fallback chain' : 'Edited route settings', rt.name);
     return { ok: true };

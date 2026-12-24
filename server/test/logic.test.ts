@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { classifyOpenRouter } from '../src/providers/openrouter.ts';
 import { decide, cooldownMs } from '../src/keystate.ts';
 import { plan } from '../src/router.ts';
-import { _totpAt, verifyTotp, encrypt, decrypt } from '../src/core.ts';
+import { _totpAt, verifyTotp, encrypt, decrypt, secretHash } from '../src/core.ts';
 import { ipAllowed } from '../src/admin/util.ts';
 
 const H = (h: Record<string, string>) => new Headers(h);
@@ -78,6 +78,8 @@ test('TOTP matches RFC 6238 test vector and crypto round-trips', () => {
   assert.equal(_totpAt('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', 1), '287082');
   assert.equal(verifyTotp('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', '000000'), false);
   assert.equal(decrypt(encrypt('sk-or-v1-secret')), 'sk-or-v1-secret');
+  assert.equal(secretHash('sk-or-v1-a'), secretHash('sk-or-v1-a')); // same key -> same fingerprint, so duplicates are caught
+  assert.notEqual(secretHash('sk-or-v1-a'), secretHash('sk-or-v1-b'));
 });
 
 test('IP allowlist', () => {
@@ -85,4 +87,22 @@ test('IP allowlist', () => {
   assert.ok(ipAllowed('203.0.113.9', ['203.0.113.0/24']));
   assert.ok(!ipAllowed('198.51.100.1', ['203.0.113.0/24']));
   assert.ok(ipAllowed('::ffff:203.0.113.9', ['203.0.113.0/24']));
+});
+
+test('groq: errors, wait times and free models', async () => {
+  const { classifyGroq, groqDurationMs } = await import('../src/providers/groq.ts');
+  const { isFreeModel } = await import('../src/router.ts');
+  assert.equal(groqDurationMs('2m59.56s'), 179560);
+  assert.equal(groqDurationMs('350ms'), 350);
+  const h = (o: Record<string, string>) => new Headers(o);
+  assert.equal(classifyGroq(401, null, { error: { message: 'Invalid API Key' } }).cls, 'auth');
+  const day = classifyGroq(429, h({ 'retry-after': '90' }), { error: { message: 'Rate limit reached on requests per day (RPD): Limit 1000' } });
+  assert.equal(day.cls, 'daily_exhausted');
+  assert.ok(day.untilMs! > Date.now() + 85_000 && day.untilMs! < Date.now() + 95_000);
+  assert.equal(classifyGroq(429, h({ 'retry-after': '7' }), { error: { message: 'on tokens per minute (TPM)' } }).cls, 'rate_limit');
+  assert.equal(classifyGroq(413, null, { error: { message: 'Request too large on tokens per minute (TPM)' } }).cls, 'upstream');
+  assert.equal(classifyGroq(498, null, {}).cls, 'upstream');
+  assert.equal(classifyGroq(400, null, {}).cls, 'client');
+  assert.ok(isFreeModel('groq', 'llama-3.3-70b-versatile'));
+  assert.ok(isFreeModel('openrouter', 'a/b:free') && !isFreeModel('openrouter', 'a/b'));
 });

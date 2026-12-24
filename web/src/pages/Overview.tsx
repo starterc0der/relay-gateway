@@ -36,7 +36,7 @@ export function Overview() {
         foot={<div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}><span className="dl neu" title="What these tokens would cost at paid model prices">{fmtUsd(c.list_cost)} equivalent</span><span className="sub2">at paid model prices</span></div>}
         spark={sp.map((r: any) => r.list_cost)} />
       <Kpi label="Latency p50 / p95" icon="gauge" value={fmtMs(c.p50)} small={`/ ${fmtMs(c.p95)}`} foot={<Delta d={delta(c.p95, p.p95)} good="down" label={`p95 vs previous ${rl}`} />} spark={sp.map((r: any) => r.p95)} />
-      <Kpi label="Failover count" icon="bolt" value={fmtNum(c.failovers)} color="var(--cool)" foot={<div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><span className="dl neu">{c.failovers ? `1 in ${Math.round(c.requests / c.failovers)}` : 'none'}</span><span className="sub2">via a backup key</span></div>} spark={sp.map((r: any) => r.failovers)} />
+      <Kpi label="Failover count" icon="bolt" value={fmtNum(c.failovers)} color="var(--cool)" foot={<div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><span className="dl neu">{c.failovers ? `1 in ${Math.round(c.requests / c.failovers)}` : 'none'}</span><span className="sub2">answered on a later try</span></div>} spark={sp.map((r: any) => r.failovers)} />
       <Kpi label="Healthy keys" icon="key" value={`${healthy}/${data.keys.length}`} tone={healthy === 0 ? 'down' : healthy < data.keys.length ? 'warn' : ''}
         foot={<span className="sub2">{counts.length ? counts.map(([s, n]) => `${n} ${stateView(s).label.toLowerCase()}`).join(' · ') : 'all keys in the live pool'}</span>} />
       <Kpi label="Open alerts" icon="bell" value={openAlerts} tone={ac.critical ? 'down' : openAlerts ? 'warn' : ''}
@@ -106,7 +106,7 @@ function ModelMix({ mix }: { mix: any[] }) {
 function RecentAlerts({ alerts, onChange }: { alerts: any[]; onChange: () => void }) {
   const nav = useNavigate();
   const { run } = useAction();
-  return <Card title="Recent alerts" sub="last 10" body={false} right={<a href="/alerts" onClick={(e) => { e.preventDefault(); nav('/alerts'); }} style={{ fontSize: 12 }}>View all</a>}>
+  return <Card title="Recent alerts" sub="last 5" body={false} right={<a href="/alerts" onClick={(e) => { e.preventDefault(); nav('/alerts'); }} style={{ fontSize: 12 }}>View all</a>}>
     {!alerts.length ? <div className="cb2"><Empty icon="bell" title="No alerts" text="Key, quota and latency alerts show up here." /></div> : <div>
       {alerts.map((a) => {
         const s = SEV[a.severity];
