@@ -11,6 +11,7 @@ const NAV = [
   { to: '/logs', icon: 'logs', label: 'Request Logs' },
   { to: '/alerts', icon: 'bell', label: 'Alerts', badge: true },
   { to: '/health', icon: 'health', label: 'Health Monitor' },
+  { to: '/playground', icon: 'terminal', label: 'Playground' },
   { to: '/settings', icon: 'settings', label: 'Settings' },
 ];
 

@@ -22,13 +22,14 @@ your app ──► POST /v1/chat/completions  {"model": "smart"}
 - **Key health judged from real traffic**: revoked keys are removed, rate-limited keys cool down until their reset, daily-capped keys come back at UTC midnight. Every 60 s a no-token check catches dead keys early.
 - **Free and paid tiers**: free keys only serve `:free` models. Free usage also shows an *equivalent cost* at the paid model's price.
 - **Clients**: each app gets its own Relay key, with rate limits and optional self-service through the client portal at `/portal`.
+- **Playground**: send a test request as any client and watch the answer stream in live, with the key, model, latency, cost and every failover try. Answers display formatted Markdown.
 - **Dashboard**:
   - Overview with a live key pool (server-sent events).
   - Usage and cost, request logs and a health monitor.
   - Alerts, which are shown in the dashboard only and never sent anywhere.
   - Dark and light themes.
 - **Security**: provider keys are encrypted at rest (AES-256-GCM with `MASTER_KEY`) and never shown again after you save them. Dashboard roles are owner, admin and viewer, with optional TOTP.
-- **Providers**: OpenRouter and Groq are built in, and both can serve the same route. Adding another provider means writing one adapter file.
+- **Providers**: OpenRouter, Groq and NVIDIA (build.nvidia.com) are built in, and any mix can serve the same route. Adding another provider means writing one adapter file.
 
 ## Stack
 
@@ -63,7 +64,7 @@ For dashboard development, run `npm run web` (Vite on :5173, proxies to :4000). 
 
 ## First steps
 
-1. **Provider Keys › Add key**: paste an OpenRouter or Groq key and pick *Free* or *Paid*. Free OpenRouter keys only serve `:free` models. Free Groq keys serve every Groq model, within Groq's rate limits.
+1. **Provider Keys › Add key**: paste an OpenRouter, Groq or NVIDIA key and pick *Free* or *Paid*. Free OpenRouter keys only serve `:free` models. Free Groq and NVIDIA keys serve every model, within each provider's rate limits.
 2. **Routing & Models › New virtual model**: give it a name (e.g. `smart`) and add models in fallback order. Round robin spreads free daily limits across keys. Set **Max attempts** to the length of the chain so every model gets tried.
 3. **Clients › Create client**: copy the Relay key. It is shown only once.
 4. Call it:
@@ -119,4 +120,4 @@ The gateway, router, health checks and UI pick it up from there.
 
 ## Not built yet
 
-Prometheus/Grafana metrics, outbound alert delivery (email, Slack and so on), and a playground.
+Prometheus/Grafana metrics and outbound alert delivery (email, Slack and so on).

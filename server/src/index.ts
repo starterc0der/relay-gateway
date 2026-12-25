@@ -15,6 +15,7 @@ import { registerClients } from './admin/clients.ts';
 import { registerAnalytics } from './admin/analytics.ts';
 import { registerAlerts } from './admin/alerts.ts';
 import { registerSettings } from './admin/settings.ts';
+import { registerPlayground } from './admin/playground.ts';
 import { requireAdmin, HttpError } from './admin/util.ts';
 import { checkMonitor } from './worker/alerts.ts';
 
@@ -36,7 +37,7 @@ registerPortal(app);
 registerAuth(app);
 await app.register(async (r) => {
   r.addHook('preHandler', requireAdmin);
-  registerKeys(r); registerRoutes(r); registerClients(r); registerAnalytics(r); registerAlerts(r); registerSettings(r);
+  registerKeys(r); registerRoutes(r); registerClients(r); registerAnalytics(r); registerAlerts(r); registerSettings(r); registerPlayground(r, app);
 });
 
 app.get('/healthz', async () => ({ ok: true }));

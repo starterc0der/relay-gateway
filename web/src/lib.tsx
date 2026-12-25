@@ -1,8 +1,9 @@
 // Shared UI plumbing: API client, app context, polling hook, formatters,
 // status mapping, charts and overlays. Markup follows the Relay design system.
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ICONS } from './icons';
+import { parseMd, inline, type Inline } from './markdown';
 
 // ---------- API ----------
 export class ApiError extends Error { status: number; code?: string; constructor(status: number, message: string, code?: string) { super(message); this.status = status; this.code = code; } }
@@ -142,7 +143,7 @@ export function stateView(state: string, reason?: string | null): StateView {
   }
 }
 export const PROVIDER_COLOR = (p: string) => `var(--p${(Math.abs([...p].reduce((h, c) => h * 31 + c.charCodeAt(0), 7)) % 5) + 1})`;
-export const PROVIDER_NAME: Record<string, string> = { openrouter: 'OpenRouter', groq: 'Groq', openai: 'OpenAI', anthropic: 'Anthropic' };
+export const PROVIDER_NAME: Record<string, string> = { openrouter: 'OpenRouter', groq: 'Groq', nvidia: 'NVIDIA', openai: 'OpenAI', anthropic: 'Anthropic' };
 export const ERROR_LABEL: Record<string, { label: string; icon: string }> = {
   rate_limit: { label: '429 rate limited', icon: 'timer' },
   daily_exhausted: { label: 'Free daily limit', icon: 'timer' },
@@ -372,8 +373,9 @@ function useHover(W: number, L: number, R: number, n: number, centered: boolean)
 
 /** Floating value card inside the chart, flips to stay in bounds. */
 function ChartTip({ x, W, T, title, lines }: { x: number; W: number; T: number; title: string; lines: { color: string; text: string }[] }) {
-  const w = 168, h = 22 + lines.length * 16;
-  const left = x + 12 + w > W ? x - 12 - w : x + 12;
+  // size the box to its longest line (11px Inter ≈ 6.6 units a character) and keep it inside the chart
+  const w = Math.min(W - 4, Math.max(120, Math.ceil(Math.max(title.length, ...lines.map((l) => l.text.length + 2)) * 6.6) + 24)), h = 22 + lines.length * 16;
+  const left = Math.max(2, Math.min(W - w - 2, x + 12 + w > W ? x - 12 - w : x + 12));
   return <g className="hot" pointerEvents="none">
     <rect className="tipbox" x={left} y={T} width={w} height={h} rx="8" />
     <text className="tipmuted" x={left + 10} y={T + 15}>{title}</text>
@@ -393,7 +395,7 @@ export function StackChart({ rows, series, height = 260, fmt = fmtNum, label, wi
   const { idx, bind } = useHover(W, L, R, rows.length, true);
   return (
     <svg className="ch1" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} {...bind}>
-      {[0, 0.25, 0.5, 0.75, 1].map((f) => <g key={f}><line className="gl" x1={L} x2={W - R} y1={y(max * f)} y2={y(max * f)} /><text x={L - 8} y={y(max * f) + 3.5} textAnchor="end">{fmt(max * f)}</text></g>)}
+      {axisTicks(max, fmt).map(([f, lab]) => <g key={f}><line className="gl" x1={L} x2={W - R} y1={y(max * f)} y2={y(max * f)} /><text x={L - 8} y={y(max * f) + 3.5} textAnchor="end">{lab}</text></g>)}
       {idx != null && <rect x={L + idx * bw} y={T} width={bw} height={H - T - B} rx="3" style={{ fill: 'var(--hover)', opacity: 0.6 }} />}
       {rows.map((r, i) => {
         let acc = 0;
@@ -411,6 +413,11 @@ export function StackChart({ rows, series, height = 260, fmt = fmtNum, label, wi
   );
 }
 
+// Gridline labels; when they would round to the same text (max 1 → 0, 0, 1, 1, 1), show plain decimals instead
+const axisTicks = (max: number, fmt: (n: number) => string): [number, string][] => {
+  const fs = [0, 0.25, 0.5, 0.75, 1], labs = fs.map((f) => fmt(max * f));
+  return fs.map((f, i) => [f, new Set(labs).size < labs.length ? String(+(max * f).toFixed(2)) : labs[i]]);
+};
 /** Multi-line chart. Lines draw in; hover shows a guide, focus dots and values. */
 export function LineChart({ rows, series, height = 220, fmt = fmtNum, label, area = true, width = 780 }: { rows: any[]; series: SeriesDef[]; height?: number; fmt?: (n: number) => string; label: string; area?: boolean; width?: number }) {
   const W = width, H = height, L = 48, R = 8, T = 10, B = 22;
@@ -423,7 +430,7 @@ export function LineChart({ rows, series, height = 220, fmt = fmtNum, label, are
   const { idx, bind } = useHover(W, L, R, rows.length, false);
   return (
     <svg className="ch1" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} {...bind}>
-      {[0, 0.25, 0.5, 0.75, 1].map((f) => <g key={f}><line className="gl" x1={L} x2={W - R} y1={y(max * f)} y2={y(max * f)} /><text x={L - 8} y={y(max * f) + 3.5} textAnchor="end">{fmt(max * f)}</text></g>)}
+      {axisTicks(max, fmt).map(([f, lab]) => <g key={f}><line className="gl" x1={L} x2={W - R} y1={y(max * f)} y2={y(max * f)} /><text x={L - 8} y={y(max * f) + 3.5} textAnchor="end">{lab}</text></g>)}
       {rows.map((r, i) => i % every === 0 && <text key={i} x={x(i)} y={H - 6} textAnchor="middle">{tickLabel(r.t, span)}</text>)}
       {series.map((s, si) => {
         const pts = rows.map((r, i) => [x(i), y(Number(r[s.key]) || 0)]);
@@ -473,4 +480,20 @@ export function useKeyStream() {
     return () => es.close();
   }, []);
   return { keys, connected, lastAt, lastEvent };
+}
+
+// Renders a model answer's Markdown as React elements (never raw HTML). Parser: ./markdown.ts
+const mdInline = (xs: Inline[]): ReactNode[] => xs.map((x, i) => x.t === 'code' ? <code key={i}>{x.v}</code> : x.t === 'b' ? <b key={i}>{mdInline(inline(x.v))}</b> : x.t === 'i' ? <em key={i}>{mdInline(inline(x.v))}</em>
+  : x.t === 'a' ? <a key={i} href={x.href} target="_blank" rel="noopener noreferrer">{x.v}</a> : <Fragment key={i}>{x.v}</Fragment>);
+const mdLines = (ls: Inline[][]) => ls.map((l, i) => <Fragment key={i}>{i > 0 && <br />}{mdInline(l)}</Fragment>);
+export function Markdown({ text }: { text: string }) {
+  return <div className="md">{parseMd(text).map((b, i) => b.t === 'h' ? <div key={i} className={`mdh h${Math.min(b.level, 3)}`} role="heading" aria-level={b.level}>{mdInline(b.v)}</div>
+    : b.t === 'ul' ? <ul key={i}>{b.items.map((it, j) => <li key={j}>{mdInline(it)}</li>)}</ul>
+    : b.t === 'ol' ? <ol key={i}>{b.items.map((it, j) => <li key={j}>{mdInline(it)}</li>)}</ol>
+    : b.t === 'quote' ? <blockquote key={i}>{mdLines(b.lines)}</blockquote>
+    : b.t === 'code' ? <pre key={i} className="code" aria-label={b.lang ? `${b.lang} code` : 'code'}>{b.v}</pre>
+    : b.t === 'hr' ? <hr key={i} />
+    : b.t === 'table' ? <div key={i} className="md-table"><table><thead><tr>{b.head.map((c, j) => <th key={j}>{mdInline(c)}</th>)}</tr></thead>
+        <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k}>{mdInline(c)}</td>)}</tr>)}</tbody></table></div>
+    : <p key={i}>{mdLines(b.lines)}</p>)}</div>;
 }

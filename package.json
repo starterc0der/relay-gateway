@@ -7,6 +7,6 @@
     "worker": "npm --prefix server run worker",
     "web": "npm --prefix web run dev",
     "build": "npm --prefix web run build",
-    "test": "npm --prefix server test"
+    "test": "npm --prefix server test && node --test web/src/*.test.ts"
   }
 }

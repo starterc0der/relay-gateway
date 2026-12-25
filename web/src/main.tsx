@@ -18,6 +18,7 @@ import { Usage } from './pages/Usage';
 import { Logs } from './pages/Logs';
 import { Alerts } from './pages/Alerts';
 import { Health } from './pages/Health';
+import { Playground } from './pages/Playground';
 import { Settings } from './pages/Settings';
 import { Portal } from './pages/Portal';
 
@@ -87,6 +88,7 @@ function AdminApp() {
           <Route path="/logs" element={<Logs />} />
           <Route path="/alerts" element={<Alerts />} />
           <Route path="/health" element={<Health />} />
+          <Route path="/playground" element={<Playground />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="*" element={<div className="empty"><h3>Page not found</h3></div>} />
         </Routes>

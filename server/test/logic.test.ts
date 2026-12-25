@@ -106,3 +106,13 @@ test('groq: errors, wait times and free models', async () => {
   assert.ok(isFreeModel('groq', 'llama-3.3-70b-versatile'));
   assert.ok(isFreeModel('openrouter', 'a/b:free') && !isFreeModel('openrouter', 'a/b'));
 });
+
+test('nvidia: errors map to the right class', async () => {
+  const { classifyNvidia } = await import('../src/providers/nvidia.ts');
+  assert.equal(classifyNvidia(403, null, { status: 403, title: 'Forbidden', detail: 'Authorization failed' }).cls, 'auth');
+  const gone = classifyNvidia(410, null, { detail: 'The model has reached its end of life' });
+  assert.equal(gone.cls, 'model'); assert.match(gone.message, /end of life/);
+  assert.equal(classifyNvidia(429, new Headers({ 'retry-after': '5' }), {}).cls, 'rate_limit');
+  assert.equal(classifyNvidia(503, null, {}).cls, 'upstream');
+  assert.equal(classifyNvidia(400, null, {}).cls, 'client');
+});

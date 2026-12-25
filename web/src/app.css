@@ -69,3 +69,35 @@ body { background: #121417; }
 .rl .sel-list li.act { background: var(--hover); color: var(--tx); }
 .rl .sel-list li[aria-selected="true"] { color: var(--tx); font-weight: 500; }
 .rl .sel-list li[aria-selected="true"] .ic { color: var(--acc); }
+
+/* Markdown answers (Playground) */
+.rl .md { color: var(--tx); line-height: 1.6; display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.rl .md p, .rl .md ul, .rl .md ol, .rl .md blockquote { margin: 0; }
+.rl .md ul, .rl .md ol { padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
+.rl .md li::marker { color: var(--tx3); }
+.rl .md b { font-weight: 600; }
+.rl .md code { font-family: "JetBrains Mono", monospace; font-size: .88em; padding: 1px 5px; border-radius: 5px; background: var(--hover); border: 1px solid var(--line); }
+.rl .md pre.code { white-space: pre; overflow-x: auto; margin: 0; }
+.rl .md pre.code, .rl .md code { font-variant-ligatures: none; } /* show -> <= == exactly as typed */
+.rl .md a { color: var(--acc); text-decoration: underline; text-underline-offset: 2px; }
+.rl .md blockquote { border-left: 3px solid var(--line2); padding-left: 12px; color: var(--tx2); }
+.rl .md .mdh { font-weight: 650; color: var(--tx); margin-top: 4px; }
+.rl .md .mdh.h1 { font-size: 17px; } .rl .md .mdh.h2 { font-size: 15.5px; } .rl .md .mdh.h3 { font-size: 14.5px; }
+
+/* Playground: side by side, the Response card takes the request column's height and long answers scroll inside it */
+.rl .pg-row { container-type: inline-size; }
+@container (min-width: 1016px) {
+  .rl .pg-right { position: relative; align-self: stretch; min-height: 420px; }
+  .rl .pg-right > .card { position: absolute; inset: 0; display: flex; flex-direction: column; }
+  .rl .pg-right > .card > .cb2 { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+  .rl .pg-right .pg-body { flex: 1; min-height: 0; }
+  .rl .pg-right .pg-answer { flex: 1 1 0; min-height: 140px; overflow: auto; }
+}
+.rl .pg-answer:focus-visible { outline: 2px solid var(--foln); outline-offset: 2px; }
+.rl .md hr { border: 0; border-top: 1px solid var(--line2); margin: 4px 0; }
+.rl .md .md-table { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+.rl .md table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.rl .md th, .rl .md td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+.rl .md th { color: var(--tx2); font-weight: 600; background: var(--raise); }
+.rl .md tr:last-child td { border-bottom: 0; }
+.rl .md th, .rl .md td { overflow-wrap: normal; word-break: normal; min-width: 90px; } /* whole words in cells; the table scrolls sideways instead */

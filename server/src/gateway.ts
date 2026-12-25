@@ -18,9 +18,19 @@ function fail(reply: FastifyReply, status: number, code: string, message: string
   return reply.code(status).send({ error: { code, message, type: code } });
 }
 
+// The dashboard Playground calls the gateway in-process (app.inject) as a chosen client. This random
+// per-process token never leaves memory, so no outside request can use that path.
+export const internalToken = crypto.randomBytes(32).toString('hex');
+const isInternal = (req: FastifyRequest) => {
+  const t = Buffer.from(String(req.headers['x-relay-internal'] ?? ''));
+  return t.length === internalToken.length && crypto.timingSafeEqual(t, Buffer.from(internalToken));
+};
+
 async function authClient(req: FastifyRequest, reply: FastifyReply): Promise<ClientKeyRow | null> {
   const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '');
-  const ck = m ? cache.clientKeys.get(sha256(m[1])) : undefined;
+  const asClient = Number(req.headers['x-relay-client']);
+  const ck = isInternal(req) ? [...cache.clientKeys.values()].find((k) => k.clientId === asClient && k.status === 'active')
+    : m ? cache.clientKeys.get(sha256(m[1])) : undefined;
   if (!ck || ck.status === 'revoked') { fail(reply, 401, 'invalid_key', 'Invalid or revoked API key'); return null; }
   if (ck.status === 'suspended') { fail(reply, 403, 'client_suspended', 'This client is suspended'); return null; }
   return ck;
@@ -92,6 +102,7 @@ export function registerGateway(app: FastifyInstance) {
         tokens_in: tin, tokens_out: tout, cost, list_cost: listCost, estimated: !!e.estimated, stream,
       };
       const p = redis.pipeline().xadd('stream:usage', 'MAXLEN', '~', '1000000', '*', 'e', JSON.stringify(ev));
+      if (isInternal(req)) p.set(`trace:${requestId}`, JSON.stringify({ ...ev, key_label: e.key?.label ?? null }), 'EX', 600); // read back by the Playground
       if (tin + tout) p.incrby(`quota:${ck.clientId}:${utcMonth()}`, tin + tout).expire(`quota:${ck.clientId}:${utcMonth()}`, 40 * 86400);
       await p.exec();
     };
