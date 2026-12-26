@@ -12,7 +12,7 @@ export function ClientDetail() {
   const { data, error, reload } = useApi(`/api/admin/clients/${id}?${rangeQuery(app)}`);
   const { data: f0 } = useApi('/api/admin/filters', { poll: false });
   const [edit, setEdit] = useState(false);
-  const [newKey, setNewKey] = useState<string | null>(null);
+  const [issuing, setIssuing] = useState(false);
   const { run } = useAction();
   const nav = useNavigate();
   if (!data) return <Loading error={error} />;
@@ -22,7 +22,7 @@ export function ClientDetail() {
   const dom = new Date().getUTCDate(), dim = new Date(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 0).getDate();
   const projected = quotaPct != null ? (quotaPct / dom) * dim : null;
   const billed = cur.cost * (1 + data.markup / 100);
-  const issue = async () => { const name = prompt('Label for the new key', 'prod') ?? ''; if (!name) return; const r = await run(() => api(`/api/admin/clients/${c.id}/keys`, { body: { name } })); if (r) { setNewKey(r.key); void reload(); } };
+  const issue = () => setIssuing(true);
 
   return <>
     <div className="ph">
@@ -45,7 +45,7 @@ export function ClientDetail() {
       </div>
     </div>
 
-    {newKey && <div className="callout warn"><Icon n="key" c="lg" /><div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}><b>New key issued. This is the only time it is shown.</b><Secret value={newKey} /><CurlSnippet apiKey={newKey} model={c.allowed_routes[0] ?? f0?.routes?.[0] ?? 'smart'} /><div><button className="btn sm" onClick={() => setNewKey(null)}>I copied it</button></div></div></div>}
+    {issuing && <IssueKeyModal c={c} model={c.allowed_routes[0] ?? f0?.routes?.[0] ?? 'smart'} onIssued={() => void reload()} onClose={() => setIssuing(false)} />}
 
     <div className="grid4">
       <Kpi label="Requests" icon="pulse" value={fmtNum(cur.requests)} foot={<Delta d={delta(cur.requests, prev.requests)} good="neu" label={rl} />} spark={data.series.map((r: any) => r.requests)} />
@@ -97,6 +97,26 @@ export function ClientDetail() {
 
     {edit && <EditClient c={c} routes={f0?.routes ?? []} onClose={() => setEdit(false)} onSaved={() => { setEdit(false); void reload(); }} onDeleted={() => nav('/clients')} />}
   </>;
+}
+
+function IssueKeyModal({ c, model, onIssued, onClose }: { c: any; model: string; onIssued: () => void; onClose: () => void }) {
+  const [name, setName] = useState('prod');
+  const [key, setKey] = useState<string | null>(null);
+  const { run, busy } = useAction();
+  const submit = async () => {
+    if (!name.trim() || busy) return;
+    const r = await run(() => api(`/api/admin/clients/${c.id}/keys`, { body: { name: name.trim() } }));
+    if (r) { setKey(r.key); onIssued(); }
+  };
+  if (key) return <Modal title="New key issued" icon="key" onClose={onClose} footer={<button className="btn pri" onClick={onClose}>I copied it</button>}>
+    <p>This is the only time the key <b>{name.trim()}</b> for {c.name} is shown. Copy it now.</p>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}><Secret value={key} /><CurlSnippet apiKey={key} model={model} /></div>
+  </Modal>;
+  return <Modal title={`Issue API key for ${c.name}`} icon="key" onClose={onClose}
+    footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy || !name.trim()} onClick={submit}><Icon n="plus" />Issue key</button></>}>
+    <p>Creates another Relay key for this client. It shares the client's limits and allowed models. Older keys keep working until you revoke them.</p>
+    <div style={{ marginTop: 12 }}><Field label="Label" hint="Only for you, e.g. prod, staging, laptop"><Input value={name} onChange={setName} maxLength={40} autoFocus aria-label="Key label" onKeyDown={(e) => e.key === 'Enter' && submit()} /></Field></div>
+  </Modal>;
 }
 
 function EditClient({ c, routes, onClose, onSaved, onDeleted }: { c: any; routes: string[]; onClose: () => void; onSaved: () => void; onDeleted: () => void }) {

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   useApi, useApp, rangeQuery, RANGE_LABEL, Kpi, Card, PageHead, Icon, Delta, StackChart, Legend, BarList, Empty, Loading, St,
@@ -127,6 +127,9 @@ export function KeyPoolLive() {
   const { keys, connected, lastAt, lastEvent } = useKeyStream();
   const nav = useNavigate();
   const prev = useRef(new Map<number, string>());
+  const [flip, setFlip] = useState<number | null>(null);
+  // open the tooltip leftwards when a 232px box would run past the window's right edge
+  const aim = (e: React.SyntheticEvent<HTMLElement>, id: number) => setFlip(e.currentTarget.getBoundingClientRect().left + 240 > innerWidth - 8 ? id : null);
   useEffect(() => { keys?.forEach((k) => prev.current.set(k.id, k.state)); }, [keys]);
   useTick(1000);
   return <Card title="Key pool health" sub={keys ? `${keys.length} keys · live status` : 'connecting…'}
@@ -142,16 +145,17 @@ export function KeyPoolLive() {
             : k.until ? (k.state === 'exhausted' ? `back ${new Date(k.until).toISOString().slice(11, 16)} UTC` : `retry ${countdown(k.until)}`)
             : k.state === 'removed' ? `removed ${ago(k.since)}` : k.state === 'paused' ? 'out of pool' : '';
           const was = prev.current.get(k.id);
-          return <div key={`${k.id}-${k.state}`} className={`tile ${v.tone} clickable${was && was !== k.state ? ' changed' : ''}`} style={{ ['--flash' as any]: `var(--${v.tone})` }} tabIndex={0} onClick={() => nav(`/keys/${k.id}`)}>
+          return <div key={`${k.id}-${k.state}`} className={`tile ${v.tone} clickable${was && was !== k.state ? ' changed' : ''}${flip === k.id ? ' flip' : ''}`} style={{ ['--flash' as any]: `var(--${v.tone})` }} tabIndex={0} onClick={() => nav(`/keys/${k.id}`)}
+            onMouseEnter={(e) => aim(e, k.id)} onFocus={(e) => aim(e, k.id)}>
             <div className="a"><i className="dot" style={{ background: PROVIDER_COLOR(k.provider), borderRadius: 2 }} />{k.label}</div>
             <div className="b"><Icon n={v.icon} /><span>{v.label}</span></div>
             <span className="n t3" style={{ fontSize: 11 }}>{foot}</span>
-            <div className="tip" style={{ top: 'calc(100% + 6px)', left: 0 }}>
+            <div className="tip" style={{ top: 'calc(100% + 6px)' }}>
               <span className="mono fg" style={{ fontWeight: 500 }}>{k.label} · {PROVIDER_NAME[k.provider] ?? k.provider} · {k.tier}</span>
               <St tone={v.tone} icon={v.icon}>{v.label}</St>
               {k.reason && <span className="t2">Reason: {k.reason.replace(/_/g, ' ')}</span>}
               <span className="t2">Circuit {v.circuit}{k.step ? ` · backoff step ${k.step + 1}` : ''}{k.failures ? ` · ${k.failures} recent failures` : ''}</span>
-              {k.tier === 'free' && <span className="t3">Free requests today: {k.freeUsed} / {k.freeLimit}</span>}
+              {k.tier === 'free' && <span className="t3">Free requests today: {k.freeUsed}{k.freeLimit != null ? ` / ${k.freeLimit}` : ' (no daily cap)'}</span>}
               <span className="t3">Last check {k.lastCheckAt ? ago(k.lastCheckAt) : 'pending'}{k.lastCheckMs ? ` · ${fmtMs(k.lastCheckMs)}` : ''}</span>
             </div>
           </div>;

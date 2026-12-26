@@ -101,3 +101,19 @@ body { background: #121417; }
 .rl .md th { color: var(--tx2); font-weight: 600; background: var(--raise); }
 .rl .md tr:last-child td { border-bottom: 0; }
 .rl .md th, .rl .md td { overflow-wrap: normal; word-break: normal; min-width: 90px; } /* whole words in cells; the table scrolls sideways instead */
+
+/* pool tile tooltip opens toward the side with room */
+.rl .tile .tip { left: 0; }
+.rl .tile.flip .tip { left: auto; right: 0; }
+
+/* header fits narrow windows: the search box shrinks, and the status pill keeps only its icon below 1180px */
+.rl .search { min-width: 0; }
+.rl .search .stx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+@media (max-width: 1180px) {
+  .rl .top .st .ptx { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } /* still read by screen readers */
+  .rl .top .st { padding: 0 6px; }
+}
+/* phone widths: card headers and chips wrap instead of pushing the page sideways */
+.rl .ch { flex-wrap: wrap; row-gap: 6px; }
+.rl .chip { max-width: 100%; height: auto; min-height: 30px; white-space: normal; }
+.rl .chip .mono { overflow-wrap: anywhere; min-width: 0; }

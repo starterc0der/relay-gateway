@@ -55,7 +55,7 @@ export function KeyDetail() {
           ['Rate-limit incidents', String(data.incidents), 'entered cooldown'],
           ['Removals', String(data.removals), 'from the live pool'],
           ['Last state change', last ? fmtTime(last.at) : '—', last ? `${stateView(last.from_state ?? 'healthy').label} to ${stateView(last.to_state, last.reason).label}` : 'none yet'],
-          k.tier === 'free' ? ['Free requests today', `${l.freeUsed ?? 0} / ${l.freeLimit ?? 50}`, 'resets 00:00 UTC · shared per account'] : ['Spend this month', fmtUsd(data.month.cost), k.monthly_budget ? `of ${fmtUsd(k.monthly_budget)} cap` : 'no cap set'],
+          k.tier === 'free' ? (l.freeLimit == null ? ['Free requests today', String(l.freeUsed ?? 0), 'no daily cap · provider rate limits apply'] : ['Free requests today', `${l.freeUsed ?? 0} / ${l.freeLimit}`, 'resets 00:00 UTC · shared per account']) : ['Spend this month', fmtUsd(data.month.cost), k.monthly_budget ? `of ${fmtUsd(k.monthly_budget)} cap` : 'no cap set'],
           ['Equivalent value this month', fmtUsd(data.month.list_cost), 'at paid model prices'],
         ].map(([a, b, c]) => <div key={a}><div className="t3" style={{ fontSize: 12 }}>{a}</div><div className="n fg" style={{ fontSize: 24, fontWeight: 600, marginTop: 2 }}>{b}</div><div className="t3" style={{ fontSize: 11.5 }}>{c}</div></div>)}
       </div>

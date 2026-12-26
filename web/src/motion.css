@@ -68,9 +68,10 @@
 .rl .tile { transition: transform var(--fast) var(--ease), border-color var(--mid), background-color var(--mid); animation: rl-pop 380ms var(--ease) both; }
 .rl .tile:hover { transform: translateY(-2px); }
 .rl .tile.changed::after { content: ''; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; animation: rl-ring 900ms var(--ease) both; }
-.rl .tile .tip, .rl .tile:hover .tip, .rl .tile:focus-within .tip { display: flex; }
-.rl .tile .tip { opacity: 0; visibility: hidden; transform: translateY(-4px); transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease), visibility var(--fast); pointer-events: none; }
-.rl .tile:hover .tip, .rl .tile:focus-within .tip { opacity: 1; visibility: visible; transform: none; }
+/* hidden tile tooltips stay display:none so they never widen the page; a keyframe fades them in */
+.rl .tile .tip { pointer-events: none; }
+.rl .tile:hover .tip, .rl .tile:focus-within .tip { animation: rl-tip var(--fast) var(--ease) backwards; }
+@keyframes rl-tip { from { opacity: 0; transform: translateY(-4px); } }
 .rl .bdg { animation: rl-pop 300ms var(--ease) both; }
 
 /* Overlays */

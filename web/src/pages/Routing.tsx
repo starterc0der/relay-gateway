@@ -82,7 +82,7 @@ function RouteEditor({ route, onSaved }: { route: any; onSaved: () => void }) {
           return <div key={`${t.provider}/${t.model}`} className="chain-step">
             <div className="chain-rail"><span className="chain-num">{i + 1}</span><span className="chain-line" /></div>
             <div className={`fcard${live?.healthy ? ' ok' : ''}`} style={{ gap: 10, marginBottom: 12, minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flexWrap: 'wrap' }}>
                 <span className="sec" style={{ minWidth: 74, flex: 'none' }}>{i === 0 ? 'Primary' : `Fallback ${i}`}</span>
                 <i className="dot" style={{ background: PROVIDER_COLOR(t.provider), borderRadius: 3, flex: 'none' }} />
                 <span className="fg" style={{ fontWeight: 600, flex: 'none' }}>{PROVIDER_NAME[t.provider] ?? t.provider}</span>

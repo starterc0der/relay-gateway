@@ -29,7 +29,7 @@ export async function keySnapshot() {
       id: k.id, label: k.label, provider: k.provider, tier: k.tier, priority: k.priority,
       state: st.s, reason: st.reason ?? null, until: st.until ?? null, step: st.step ?? 0, since: st.at,
       failures: Number(kf[i]) || 0,
-      freeUsed: Math.max(Number(fd[i]) || 0, k.meta?.freeDaily?.used ?? 0), freeLimit: k.meta?.freeDaily?.limit ?? 50,
+      freeUsed: Math.max(Number(fd[i]) || 0, k.meta?.freeDaily?.used ?? 0), freeLimit: k.meta?.freeDaily?.limit ?? providers[k.provider]?.freeDailyLimit ?? null, // null: provider has no daily cap
       lastCheckAt: k.meta?.lastCheckAt ?? null, lastCheckMs: k.meta?.lastCheckMs ?? null,
       requests1h: s?.n ?? 0, success1h: s?.n ? s.ok / s.n : null, p50: s?.p50 ?? null,
     };

@@ -63,13 +63,13 @@ export function Layout({ children }: { children: ReactNode }) {
         <header className="top">
           <button className="ibtn menu-btn" aria-label="Open menu" onClick={() => setNavOpen(true)}><Icon n="more" /></button>
           <button className="search" aria-label="Open command palette" style={{ cursor: 'text', textAlign: 'left' }} onClick={() => setPal(true)}>
-            <Icon n="search" /><span style={{ flex: 1, fontSize: 13 }}>Search keys, clients, request IDs…</span><span className="kbd">⌘K</span>
+            <Icon n="search" /><span className="stx" style={{ flex: 1, fontSize: 13 }}>Search keys, clients, request IDs…</span><span className="kbd">⌘K</span>
           </button>
           <div className="tsp" />
           <RangePicker />
           <div className="live"><button className={`sw${app.live ? ' on' : ''}`} aria-label="Auto-refresh" aria-pressed={app.live} onClick={() => app.setLive(!app.live)} /><span>{app.live ? 'Live · 10s' : 'Paused'}</span></div>
           <span className="sep" />
-          <span className={`st ${pill.tone}`}><Icon n={pill.icon} />{pill.text}</span>
+          <span className={`st ${pill.tone}`} title={pill.text}><Icon n={pill.icon} /><span className="ptx">{pill.text}</span></span>
           <button className="ibtn" aria-label={`Alerts, ${open} open`} onClick={() => nav('/alerts')}><Icon n="bell" />{open > 0 && <span className="bdg" key={open}>{open}</span>}</button>
           <button className="ibtn b" aria-label="Toggle theme" onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); app.setTheme(app.theme === 'dark' ? 'light' : 'dark', { x: b.left + b.width / 2, y: b.top + b.height / 2 }); }}><Icon n={app.theme === 'dark' ? 'sun' : 'moon'} /></button>
           <UserMenu />

@@ -95,7 +95,8 @@ export function Keys() {
             <td className={`r n ${k.success24h == null ? 't3' : k.success24h >= 0.98 ? 'tok' : k.success24h >= 0.9 ? 'twarn' : 'tdown'}`}>{fmtPct(k.success24h)}</td>
             <td className="r n">{fmtMs(k.p50)}</td>
             <td className="r n">{fmtNum(k.tokens24h)}</td>
-            <td>{k.tier === 'free'
+            <td>{k.tier === 'free' && l.freeLimit == null ? <span className="t3">{l.freeUsed ?? 0} req today · no daily cap</span>
+              : k.tier === 'free'
               ? <div className="cell2"><div className={`tbar${l.freeUsed / l.freeLimit > 0.9 ? ' d' : l.freeUsed / l.freeLimit > 0.7 ? ' w' : ''}`}><i style={{ width: `${Math.min(100, (l.freeUsed / (l.freeLimit || 1)) * 100)}%` }} /></div><span>{l.freeUsed ?? 0} / {l.freeLimit ?? 50} req</span></div>
               : k.monthly_budget ? <div className="cell2"><div className={`tbar${k.monthCost / k.monthly_budget > 0.9 ? ' d' : ''}`}><i style={{ width: `${Math.min(100, (k.monthCost / k.monthly_budget) * 100)}%` }} /></div><span>{fmtUsd(k.monthCost)} / {fmtUsd(k.monthly_budget)}</span></div>
               : <span className="t3">{fmtUsd(k.monthCost)} this month</span>}</td>
