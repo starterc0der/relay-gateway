@@ -1,13 +1,8 @@
 import type { FastifyInstance } from 'fastify';
-import { q, q1, sha256, randomToken, hashPassword, verifyPassword, newTotpSecret, verifyTotp, audit, getSettings, config } from '../core.ts';
+import { db, q, q1, sha256, randomToken, hashPassword, verifyPassword, newTotpSecret, useTotp, audit, getSettings, config, loginAllowed, loginSucceeded } from '../core.ts';
 import { SESSION_COOKIE, requireAdmin, ipAllowed, bad } from './util.ts';
 
 const cookieOpts = { path: '/', httpOnly: true, sameSite: 'strict' as const, secure: config.cookieSecure, maxAge: 7 * 86400 };
-
-// Simple brute-force brake: 10 failed logins per IP per 15 min.
-const fails = new Map<string, { n: number; at: number }>();
-const tooMany = (ip: string) => { const f = fails.get(ip); return !!f && Date.now() - f.at < 15 * 60e3 && f.n >= 10; };
-const noteFail = (ip: string) => { const f = fails.get(ip); fails.set(ip, f && Date.now() - f.at < 15 * 60e3 ? { n: f.n + 1, at: f.at } : { n: 1, at: Date.now() }); };
 
 export function registerAuth(app: FastifyInstance) {
   // Public: is this a fresh install?
@@ -19,25 +14,34 @@ export function registerAuth(app: FastifyInstance) {
   app.post('/api/admin/auth/setup', async (req, reply) => {
     const { email, name, password } = req.body as any;
     if (!email || !name || !password || password.length < 10) throw bad('Name, email and a password of at least 10 characters are required');
-    const c = await q1<{ n: number }>('select count(*)::int n from admin_users');
-    if (c.n > 0) throw bad('Already set up');
-    const u = await q1('insert into admin_users(email,name,password_hash,role) values(lower($1),$2,$3,$4) returning id', [email, name, hashPassword(password), 'owner']);
+    const hash = await hashPassword(password);
+    // check and insert under one lock, so two first-run requests can't both create an owner
+    const c = await db.connect();
+    let u: any;
+    try {
+      await c.query('begin');
+      await c.query('select pg_advisory_xact_lock(7210001)');
+      if ((await c.query('select 1 from admin_users limit 1')).rowCount) { await c.query('rollback'); throw bad('Already set up'); }
+      u = (await c.query('insert into admin_users(email,name,password_hash,role) values(lower($1),$2,$3,$4) returning id', [email, name, hash, 'owner'])).rows[0];
+      await c.query('commit');
+    } catch (e) { await c.query('rollback').catch(() => {}); throw e; } finally { c.release(); }
     await audit(email, 'Created workspace owner', email);
     return startSession(u.id, req, reply);
   });
 
   app.post('/api/admin/auth/login', async (req, reply) => {
-    if (tooMany(req.ip)) return reply.code(429).send({ error: 'too_many_attempts', message: 'Too many attempts. Try again in 15 minutes.' });
     const { email, password, code } = req.body as any;
-    const u = await q1('select * from admin_users where email = lower($1)', [email ?? '']);
-    if (!u || !verifyPassword(password ?? '', u.password_hash)) { noteFail(req.ip); return reply.code(401).send({ error: 'invalid', message: 'Wrong email or password' }); }
+    if (!(await loginAllowed('admin', req.ip, String(email ?? '')))) return reply.code(429).send({ error: 'too_many_attempts', message: 'Too many attempts. Try again in 15 minutes.' });
+    // allowlist first, so an address outside it learns nothing about passwords
     const s = await getSettings();
     if (!ipAllowed(req.ip, s.ip_allowlist)) return reply.code(403).send({ error: 'ip_not_allowed', message: 'Your IP is not on the allowlist' });
+    const u = await q1('select * from admin_users where email = lower($1)', [email ?? '']);
+    if (!(await verifyPassword(String(password ?? ''), u?.password_hash))) return reply.code(401).send({ error: 'invalid', message: 'Wrong email or password' });
     if (u.totp_enabled) {
       if (!code) return reply.code(401).send({ error: 'totp_required', message: 'Enter the 6-digit code from your authenticator app' });
-      if (!verifyTotp(u.totp_secret, String(code))) { noteFail(req.ip); return reply.code(401).send({ error: 'totp_invalid', message: 'Wrong code' }); }
+      if (!(await useTotp(u.id, u.totp_secret, String(code)))) return reply.code(401).send({ error: 'totp_invalid', message: 'Wrong or already used code' });
     }
-    fails.delete(req.ip);
+    await loginSucceeded('admin', req.ip, String(email));
     return startSession(u.id, req, reply);
   });
 
@@ -65,14 +69,17 @@ export function registerAuth(app: FastifyInstance) {
     r.post('/api/admin/auth/password', async (req) => {
       const { current, next } = req.body as any;
       const u = await q1('select password_hash from admin_users where id=$1', [req.admin!.id]);
-      if (!verifyPassword(current ?? '', u.password_hash)) throw bad('Current password is wrong');
+      if (!(await verifyPassword(String(current ?? ''), u.password_hash))) throw bad('Current password is wrong');
       if (!next || next.length < 10) throw bad('New password must be at least 10 characters');
-      await q('update admin_users set password_hash=$2 where id=$1', [req.admin!.id, hashPassword(next)]);
+      await q('update admin_users set password_hash=$2 where id=$1', [req.admin!.id, await hashPassword(next)]);
       await q('delete from sessions where user_id=$1 and id<>$2', [req.admin!.id, req.admin!.sessionId]);
       return { ok: true };
     });
 
     r.post('/api/admin/auth/2fa/setup', async (req) => {
+      // replacing an active second factor needs a current code, like disabling it does
+      const cur = await q1('select totp_secret, totp_enabled from admin_users where id=$1', [req.admin!.id]);
+      if (cur.totp_enabled && !(await useTotp(req.admin!.id, cur.totp_secret, String((req.body as any)?.code ?? '')))) throw bad('Two-factor is on: enter a current code to replace it');
       const secret = newTotpSecret();
       await q('update admin_users set totp_secret=$2, totp_enabled=false where id=$1', [req.admin!.id, secret]);
       const s = await getSettings();
@@ -81,14 +88,14 @@ export function registerAuth(app: FastifyInstance) {
     });
     r.post('/api/admin/auth/2fa/enable', async (req) => {
       const u = await q1('select totp_secret from admin_users where id=$1', [req.admin!.id]);
-      if (!u.totp_secret || !verifyTotp(u.totp_secret, String((req.body as any).code ?? ''))) throw bad('Wrong code. Check your phone\'s clock and try again.');
+      if (!u.totp_secret || !(await useTotp(req.admin!.id, u.totp_secret, String((req.body as any).code ?? '')))) throw bad('Wrong code. Check your phone\'s clock and try again.');
       await q('update admin_users set totp_enabled=true where id=$1', [req.admin!.id]);
       await audit(req.admin!.email, 'Enabled two-factor', req.admin!.email);
       return { ok: true };
     });
     r.post('/api/admin/auth/2fa/disable', async (req) => {
       const u = await q1('select totp_secret, totp_enabled from admin_users where id=$1', [req.admin!.id]);
-      if (u.totp_enabled && !verifyTotp(u.totp_secret, String((req.body as any).code ?? ''))) throw bad('Wrong code');
+      if (u.totp_enabled && !(await useTotp(req.admin!.id, u.totp_secret, String((req.body as any).code ?? '')))) throw bad('Wrong code');
       await q('update admin_users set totp_enabled=false, totp_secret=null where id=$1', [req.admin!.id]);
       await audit(req.admin!.email, 'Disabled two-factor', req.admin!.email);
       return { ok: true };

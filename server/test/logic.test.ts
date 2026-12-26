@@ -116,3 +116,66 @@ test('nvidia: errors map to the right class', async () => {
   assert.equal(classifyNvidia(503, null, {}).cls, 'upstream');
   assert.equal(classifyNvidia(400, null, {}).cls, 'client');
 });
+
+test('upstream body: allow-listed fields only, token limits capped, usage on streams', async () => {
+  const { upstreamBody, MAX_TOKENS_CAP } = await import('../src/router.ts');
+  const b = upstreamBody({ model: 'smart', messages: [{ role: 'user', content: 'hi' }], max_tokens: 10_000_000, provider: { only: ['x'] }, models: ['a/paid'], transforms: ['t'], n: 50, temperature: 0.2 }, 'real/model');
+  assert.deepEqual(Object.keys(b).sort(), ['max_tokens', 'messages', 'model', 'temperature']);
+  assert.equal(b.model, 'real/model');
+  assert.equal(b.max_tokens, MAX_TOKENS_CAP);
+  assert.equal(upstreamBody({ messages: [], max_tokens: 'abc' }, 'm').max_tokens, 1);
+  assert.deepEqual(upstreamBody({ messages: [], stream: true }, 'm').stream_options, { include_usage: true });
+  assert.equal(upstreamBody({ messages: [], stream_options: { include_usage: false } }, 'm').stream_options?.toString(), '[object Object]'); // left alone when not streaming
+});
+
+test('TRUST_PROXY never trusts every hop', async () => {
+  const { parseTrustProxy } = await import('../src/core.ts');
+  assert.equal(parseTrustProxy(''), false);
+  assert.equal(parseTrustProxy('false'), false);
+  assert.deepEqual(parseTrustProxy('127.0.0.1, 10.0.0.0/8'), ['127.0.0.1', '10.0.0.0/8']);
+  assert.throws(() => parseTrustProxy('true'));
+});
+
+test('usage insert: a bad event is dropped alone, a database outage drops nothing', async () => {
+  const { insertUsage, usageRow } = await import('../src/worker/usage.ts');
+  const saved: string[] = [];
+  const insert = async (b: any[]) => { if (b.some((e) => e.bad)) throw new Error('bad row'); saved.push(...b.map((e) => e.request_id)); };
+  const orig = console.error; console.error = () => {};
+  try {
+    await insertUsage([{ request_id: 'a' }, { request_id: 'b', bad: true }, { request_id: 'c' }], insert);
+    assert.deepEqual(saved, ['a', 'c']);
+    await assert.rejects(insertUsage([{ request_id: 'x' }], async () => { throw new Error('db down'); }), /db down/);
+  } finally { console.error = orig; }
+  const row = usageRow({ request_id: 'r\u0000', attempt_log: [{ message: 'bad\u0000text' }] });
+  assert.equal(row[0], 'r');
+  assert.equal(row[9], '[{"message":"badtext"}]');
+});
+
+test('password hashing is async and unknown accounts still cost a hash', async () => {
+  const { hashPassword, verifyPassword } = await import('../src/core.ts');
+  const h = await hashPassword('correct horse');
+  assert.equal(await verifyPassword('correct horse', h), true);
+  assert.equal(await verifyPassword('wrong', h), false);
+  assert.equal(await verifyPassword('anything', null), false);
+  assert.equal(await verifyPassword('', undefined), false);
+});
+
+test('login brake: 10 tries per IP, counted before the check, reset on success', async () => {
+  const { loginAllowed, loginSucceeded } = await import('../src/core.ts');
+  const ip = `test-${Math.random()}`, acct = `t-${Math.random()}@x`;
+  const tries = await Promise.all(Array.from({ length: 12 }, () => loginAllowed('admin', ip, acct))); // parallel guesses
+  assert.equal(tries.filter(Boolean).length, 10);
+  await loginSucceeded('admin', ip, acct);
+  assert.equal(await loginAllowed('admin', ip, acct), true);
+  await loginSucceeded('admin', ip, acct);
+});
+
+test('a TOTP code works once', async () => {
+  const { useTotp, _totpAt, redis } = await import('../src/core.ts');
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', user = -Math.floor(Math.random() * 1e9);
+  const code = _totpAt(secret, Math.floor(Date.now() / 30000));
+  assert.equal(await useTotp(user, secret, code), true);
+  assert.equal(await useTotp(user, secret, code), false); // replay
+  assert.equal(await useTotp(user, secret, '000000') && code !== '000000', false);
+  redis.disconnect();
+});

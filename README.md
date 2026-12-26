@@ -17,6 +17,7 @@ your app ──► POST /v1/chat/completions  {"model": "smart"}
 
 - **OpenAI-compatible API**: `/v1/chat/completions` (streaming too), `/v1/models` and `/v1/usage`. Any OpenAI SDK works if you change the base URL.
 - **Virtual models (routes)**: a name like `smart` maps to an ordered fallback chain of real models, with a strategy, max attempts and a timeout.
+- **Safe passthrough**: only standard OpenAI chat fields are forwarded (provider-routing fields are dropped) and `max_tokens` is capped at 32768.
 - **Failover inside one request**: busy model hosts, 5xx errors and timeouts move on to the next model or key before the client ever gets an error. An optional *First token within* limit drops a streamed try that is slow to start. A stream that has started is never cut off.
 - **Duplicate keys refused**: the same API key can't be added twice (checked with a keyed hash, never the plain key).
 - **Key health judged from real traffic**: revoked keys are removed, rate-limited keys cool down until their reset, daily-capped keys come back at UTC midnight. Every 60 s a no-token check catches dead keys early.
@@ -46,7 +47,8 @@ Needs **Node 26** and **Docker**.
 
 ```bash
 cp .env.example .env
-# set MASTER_KEY in .env:  openssl rand -hex 32
+# in .env set MASTER_KEY (openssl rand -hex 32), POSTGRES_PASSWORD and REDIS_PASSWORD (openssl rand -hex 24 each),
+# and put the same two passwords into DATABASE_URL and REDIS_URL
 npm run infra                              # Postgres :5433, Redis :6380
 (cd server && npm i) && (cd web && npm i)
 npm run build                              # dashboard → web/dist
@@ -90,13 +92,14 @@ From inside a Docker container, use `http://host.docker.internal:4000/v1`. On Li
 
 | Signal | Effect |
 |---|---|
-| 401 / revoked | Removed. A manual Restore probes the key first. |
-| 402 / no credits | Removed |
+| 401 / revoked | Key rests until a 1-token probe confirms it, then removed. A manual Restore probes the key first. |
+| 402 / no credits | Same: removed only when the probe also fails, so a request with a huge `max_tokens` can't remove a key |
 | 429 short (per minute) | Cools down until the provider's reset time; repeats back off from 30 s up to 15 min |
 | 429 free daily cap | Exhausted until the reset (UTC midnight), then back automatically |
-| 5xx / timeout | 3 in 60 s puts the key into cooldown |
+| 5xx / network error | 3 in 60 s puts the key into cooldown |
+| Route timeout | Next model; the key is not blamed (a huge request can cause it) |
 | Model host busy (502/503, upstream 429) | Next model in the chain; the key is not blamed |
-| 404 model | That model is disabled on that key only |
+| 404 model | That model is disabled on that key only, once a plain 1-token request to it also gets 404 |
 | 400 / bad prompt | Returned to the client; never blamed on a key |
 
 When a key leaves cooldown it gets one 1-token probe on the probe model (set under Health Monitor › Probe settings).
@@ -106,10 +109,13 @@ When a key leaves cooldown it gets one 1-token probe on the probe model (set und
 | Variable | Default | Notes |
 |---|---|---|
 | `MASTER_KEY` | *required* | 64 hex chars; encrypts provider keys |
-| `DATABASE_URL` | `postgres://relay:relay@127.0.0.1:5433/relay` | |
-| `REDIS_URL` | `redis://127.0.0.1:6380` | |
+| `POSTGRES_PASSWORD` | *required* | Database password (docker-compose) |
+| `REDIS_PASSWORD` | *required* | Redis password (docker-compose) |
+| `DATABASE_URL` | *required* | `postgres://relay:<POSTGRES_PASSWORD>@127.0.0.1:5433/relay` |
+| `REDIS_URL` | *required* | `redis://:<REDIS_PASSWORD>@127.0.0.1:6380` |
 | `PORT` | `4000` | |
 | `COOKIE_SECURE` | `false` | Set `true` when the dashboard is served over HTTPS |
+| `TRUST_PROXY` | empty | Only behind a reverse proxy or tunnel: its IP or CIDR (e.g. `127.0.0.1`), so login limits see real client IPs. Leave empty when clients connect directly. |
 
 ## Adding a provider
 

@@ -45,7 +45,7 @@ export function registerClients(r: FastifyInstance) {
     const lim = validLimits(b);
     const c = await q1(`insert into clients(name,contact_email,plan,allowed_routes,monthly_token_quota,rpm_limit,markup_pct,portal_password_hash)
       values($1,$2,$3,$4,$5,$6,$7,$8) returning id, name`,
-      [b.name.trim(), b.contact_email || null, b.plan || 'standard', b.allowed_routes ?? [], lim.monthly_token_quota, lim.rpm_limit, lim.markup_pct, b.portal_password ? hashPassword(b.portal_password) : null]);
+      [b.name.trim(), b.contact_email || null, b.plan || 'standard', b.allowed_routes ?? [], lim.monthly_token_quota, lim.rpm_limit, lim.markup_pct, b.portal_password ? await hashPassword(b.portal_password) : null]);
     const key = await issueClientKey(c.id, b.keyName || 'default');
     await audit(req.admin!.email, 'Created client', c.name);
     return { id: c.id, key };
@@ -86,7 +86,8 @@ export function registerClients(r: FastifyInstance) {
     const lim = { ...validLimits({ monthly_token_quota: c.monthly_token_quota, rpm_limit: c.rpm_limit, markup_pct: c.markup_pct, ...b }) };
     await q(`update clients set name=$2, contact_email=$3, plan=$4, allowed_routes=$5, monthly_token_quota=$6, rpm_limit=$7, markup_pct=$8, notes=$9 where id=$1`,
       [id, b.name ?? c.name, b.contact_email ?? c.contact_email, b.plan ?? c.plan, b.allowed_routes ?? c.allowed_routes, lim.monthly_token_quota, lim.rpm_limit, lim.markup_pct, b.notes ?? c.notes]);
-    if (b.portal_password) await q('update clients set portal_password_hash=$2 where id=$1', [id, hashPassword(b.portal_password)]);
+    // a new portal password also logs out every existing portal session of this client
+    if (b.portal_password) { await q('update clients set portal_password_hash=$2 where id=$1', [id, await hashPassword(b.portal_password)]); await q('delete from portal_sessions where client_id=$1', [id]); }
     if (b.portal_password === null) { await q('update clients set portal_password_hash=null where id=$1', [id]); await q('delete from portal_sessions where client_id=$1', [id]); }
     await audit(req.admin!.email, 'Edited client limits', b.name ?? c.name);
     return { ok: true };

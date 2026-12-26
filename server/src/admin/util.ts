@@ -29,6 +29,9 @@ export async function requireAdmin(req: FastifyRequest, reply: FastifyReply) {
   const settings = await getSettings();
   if (!ipAllowed(req.ip, settings.ip_allowlist)) return reply.code(403).send({ error: 'ip_not_allowed' });
   req.admin = { id: row.id, email: row.email, name: row.name, role: row.role, totp_enabled: row.totp_enabled, sessionId: row.sid };
+  // Require 2FA: members without it can only reach their own account endpoints and the Settings page where they enroll.
+  if (settings.require_2fa && !row.totp_enabled && row.role !== 'viewer' && !req.url.startsWith('/api/admin/auth/') && !(req.method === 'GET' && req.url.split('?')[0] === '/api/admin/settings'))
+    return reply.code(403).send({ error: '2fa_required', message: 'Set up two-factor authentication in Settings first' });
   if (req.method !== 'GET' && row.role === 'viewer' && !req.url.startsWith('/api/admin/auth/'))
     return reply.code(403).send({ error: 'read_only', message: 'Viewers cannot make changes' });
   // Touch at most once a minute.

@@ -3,8 +3,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import crypto from 'node:crypto';
 import { redis, sha256, getSettings, utcDay, utcMonth } from './core.ts';
 import { cache, priceOf, type ClientKeyRow, type KeyRow } from './cache.ts';
-import { plan, isFreeModel } from './router.ts';
-import { getStates, applyError, disableModel, type BreakerSettings } from './keystate.ts';
+import { plan, isFreeModel, upstreamBody as toUpstream, MAX_TOKENS_CAP } from './router.ts';
+import { getStates, setState, applyError, disableModel, type BreakerSettings } from './keystate.ts';
 import { adapter } from './providers/index.ts';
 import type { Classified } from './providers/types.ts';
 
@@ -37,6 +37,16 @@ async function authClient(req: FastifyRequest, reply: FastifyReply): Promise<Cli
 }
 
 const estimateTokens = (v: unknown) => Math.ceil(JSON.stringify(v ?? '').length / 4);
+
+/** Disable a model on a key only when a plain 1-token request to it also gets "model not found". One check per key and model every 5 min. */
+async function confirmModelGone(key: KeyRow, model: string, message: string) {
+  try {
+    if (!(await redis.set(`confirm:${key.id}:${model}`, '1', 'EX', 300, 'NX'))) return;
+    if (isFreeModel(key.provider, model)) await redis.pipeline().incr(`fd:${key.id}:${utcDay()}`).expire(`fd:${key.id}:${utcDay()}`, 2 * 86400).exec();
+    const r = await adapter(key.provider).probe(key.secret, model);
+    if (r.error?.cls === 'model') await disableModel(key.id, model, message);
+  } catch (e: any) { console.error('confirm model', key.id, model, e.message); }
+}
 
 export function registerGateway(app: FastifyInstance) {
   app.get('/v1/models', async (req, reply) => {
@@ -72,8 +82,16 @@ export function registerGateway(app: FastifyInstance) {
       const n = await redis.incr(k); if (n === 1) await redis.expire(k, 61);
       if (n > ck.rpm) return fail(reply.header('Retry-After', String(60 - new Date().getUTCSeconds())), 429, 'rate_limited', `Rate limit of ${ck.rpm} requests/min exceeded`);
     }
-    if (ck.quota && (Number(await redis.get(`quota:${ck.clientId}:${utcMonth()}`)) || 0) >= ck.quota)
-      return fail(reply, 429, 'quota_exceeded', 'Monthly token quota exceeded');
+    // Quota: reserve this request's worst case up front, so parallel requests can't all pass the check; emit() settles it.
+    // shortcut: an unexpected exception between here and emit() leaves the reservation counted until the month ends
+    const quotaKey = `quota:${ck.clientId}:${utcMonth()}`;
+    let reserved = 0;
+    if (ck.quota) {
+      reserved = estimateTokens(body.messages) + Math.min(Number(body.max_tokens ?? body.max_completion_tokens) || 1024, MAX_TOKENS_CAP);
+      const total = await redis.incrby(quotaKey, reserved);
+      if (total - reserved >= ck.quota) { await redis.decrby(quotaKey, reserved); return fail(reply, 429, 'quota_exceeded', 'Monthly token quota exceeded'); }
+      await redis.expire(quotaKey, 40 * 86400);
+    }
 
     const day = utcDay();
     const [states, rr, freeRaw, latRaw] = await Promise.all([
@@ -103,14 +121,18 @@ export function registerGateway(app: FastifyInstance) {
       };
       const p = redis.pipeline().xadd('stream:usage', 'MAXLEN', '~', '1000000', '*', 'e', JSON.stringify(ev));
       if (isInternal(req)) p.set(`trace:${requestId}`, JSON.stringify({ ...ev, key_label: e.key?.label ?? null }), 'EX', 600); // read back by the Playground
-      if (tin + tout) p.incrby(`quota:${ck.clientId}:${utcMonth()}`, tin + tout).expire(`quota:${ck.clientId}:${utcMonth()}`, 40 * 86400);
+      const delta = tin + tout - reserved; reserved = 0; // replace the reservation with what was really used
+      if (delta) p.incrby(quotaKey, delta).expire(quotaKey, 40 * 86400);
       await p.exec();
     };
 
     const onKeyError = async (key: KeyRow, model: string, err: Classified) => {
       // a busy model host or a missing model is not the key's fault: the same key may still serve the next model in the chain
       if (err.cls !== 'upstream' && err.cls !== 'model') tried.add(key.id);
-      if (err.cls === 'model') await disableModel(key.id, model, err.message);
+      // One chat reply can be caused by the request itself (a huge max_tokens gets 402, unsupported tools get 404), so it
+      // never removes a key or disables a model alone: the health worker's 1-token probe confirms it within seconds.
+      if (err.cls === 'auth' || err.cls === 'credits') await setState(key.id, { s: 'cooling', reason: `confirm_${err.cls}`, until: Date.now(), step: 0 });
+      else if (err.cls === 'model') void confirmModelGone(key, model, err.message);
       else await applyError(key.id, err, breaker);
     };
 
@@ -126,7 +148,7 @@ export function registerGateway(app: FastifyInstance) {
         let slow = false;
         const timer = setTimeout(() => { slow = cap < deadline; ctrl.abort(); }, cap - Date.now());
         const slowErr: Classified = { cls: 'upstream', status: 408, message: `no first token within ${(route.first_token_ms ?? 0) / 1000}s` };
-        const upstreamBody = { ...body, model: step.target.model, ...(stream ? { stream_options: { ...(body.stream_options ?? {}), include_usage: true } } : {}) };
+        const upstreamBody = toUpstream(body, step.target.model);
         if (isFreeModel(key.provider, step.target.model)) await redis.pipeline().incr(`fd:${key.id}:${day}`).expire(`fd:${key.id}:${day}`, 2 * 86400).exec();
         const record = (status: number, err?: Classified) =>
           attempts.push({ key: key.label, keyId: key.id, model: step.target.model, status, cls: err?.cls, message: err?.message, ms: Date.now() - t0 });
@@ -177,7 +199,8 @@ export function registerGateway(app: FastifyInstance) {
           return;
         } catch (e: any) {
           clearTimeout(timer);
-          const err: Classified = slow ? slowErr : { cls: 'provider', status: e.name === 'AbortError' ? 408 : 0, message: e.name === 'AbortError' ? 'timeout' : e.message };
+          // Hitting the route deadline can be the request's own doing (a huge max_tokens), so it is never counted against the key.
+          const err: Classified = slow ? slowErr : e.name === 'AbortError' ? { cls: 'upstream', status: 408, message: 'timeout' } : { cls: 'provider', status: 0, message: e.message };
           record(err.status, err); lastErr = err;
           await onKeyError(key, step.target.model, err);
           if (slow) continue outer; // slow model, not a bad key

@@ -1,6 +1,6 @@
 // Client portal: a bot owner sees only their own usage, quota, keys and status.
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { q, q1, redis, sha256, randomToken, verifyPassword, utcMonth, config, getSettings } from './core.ts';
+import { q, q1, redis, sha256, randomToken, verifyPassword, utcMonth, config, getSettings, loginAllowed, loginSucceeded } from './core.ts';
 import { issueClientKey } from './admin/clients.ts';
 import { bad, notFound, fill, BIN, parseRange } from './admin/util.ts';
 
@@ -15,18 +15,13 @@ async function requireClient(req: FastifyRequest, reply: FastifyReply) {
   req.clientId = s.client_id;
 }
 
-const fails = new Map<string, { n: number; at: number }>();
-
 export function registerPortal(app: FastifyInstance) {
   app.post('/api/portal/login', async (req, reply) => {
-    const f = fails.get(req.ip);
-    if (f && Date.now() - f.at < 15 * 60e3 && f.n >= 10) return reply.code(429).send({ message: 'Too many attempts. Try again in 15 minutes.' });
     const { email, password } = req.body as any;
+    if (!(await loginAllowed('portal', req.ip, String(email ?? '')))) return reply.code(429).send({ message: 'Too many attempts. Try again in 15 minutes.' });
     const c = await q1('select id, portal_password_hash from clients where lower(contact_email)=lower($1) and portal_password_hash is not null', [email ?? '']);
-    if (!c || !verifyPassword(password ?? '', c.portal_password_hash)) {
-      fails.set(req.ip, f && Date.now() - f.at < 15 * 60e3 ? { n: f.n + 1, at: f.at } : { n: 1, at: Date.now() });
-      return reply.code(401).send({ message: 'Wrong email or password' });
-    }
+    if (!(await verifyPassword(String(password ?? ''), c?.portal_password_hash))) return reply.code(401).send({ message: 'Wrong email or password' });
+    await loginSucceeded('portal', req.ip, String(email));
     const token = randomToken();
     await q('insert into portal_sessions(id,client_id) values($1,$2)', [sha256(token), c.id]);
     reply.setCookie(COOKIE, token, { path: '/', httpOnly: true, sameSite: 'strict', secure: config.cookieSecure, maxAge: 7 * 86400 });

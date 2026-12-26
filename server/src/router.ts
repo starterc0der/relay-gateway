@@ -20,6 +20,20 @@ export interface PlanStep { target: TargetRow; keys: KeyRow[]; skipped: Skip[] }
 
 export const isFreeModel = (provider: string, model: string) => providers[provider]?.isFreeModel?.(model) ?? false;
 
+// Standard OpenAI chat fields only: provider routing fields (provider, models, route, transforms, plugins) could reach models outside the route.
+const FORWARD = ['messages', 'temperature', 'top_p', 'max_tokens', 'max_completion_tokens', 'stop', 'stream', 'stream_options', 'tools', 'tool_choice',
+  'parallel_tool_calls', 'response_format', 'seed', 'presence_penalty', 'frequency_penalty', 'logit_bias', 'logprobs', 'top_logprobs', 'user', 'reasoning_effort'];
+export const MAX_TOKENS_CAP = 32768;
+
+/** The body sent upstream: allow-listed fields, the target model, token limits capped, always one choice. */
+export function upstreamBody(body: Record<string, unknown>, model: string) {
+  const out: Record<string, unknown> = { model };
+  for (const f of FORWARD) if (body[f] !== undefined) out[f] = body[f];
+  for (const f of ['max_tokens', 'max_completion_tokens']) if (out[f] !== undefined) out[f] = Math.min(Math.max(1, Math.floor(Number(out[f])) || 1), MAX_TOKENS_CAP);
+  if (out.stream === true) out.stream_options = { ...(typeof out.stream_options === 'object' ? out.stream_options : {}), include_usage: true };
+  return out;
+}
+
 export function plan(i: PlanInput): PlanStep[] {
   const rnd = i.random ?? Math.random;
   let targets = [...i.route.targets].sort((a, b) => a.position - b.position);

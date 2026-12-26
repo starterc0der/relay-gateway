@@ -106,10 +106,10 @@ function Security({ data, reload }: { data: any; reload: () => void }) {
         <button className="btn" disabled={!pwd.current || pwd.next.length < 10} onClick={async () => { if (await run(() => api('/api/admin/auth/password', { body: pwd }), 'Password changed. Other sessions were signed out.')) setPwd({ current: '', next: '' }); }}>Change</button>
       </div>
       <div className="hr" />
-      <Field label="IP allowlist" hint="Dashboard sign-in only; empty = any IP. API traffic is controlled per client. Add your own IP first or you will lock yourself out.">
+      <Field label="IP allowlist" hint="Dashboard sign-in only; empty = any IP. API traffic is controlled per client. Add your own IP first or you will lock yourself out. Owners only.">
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-          {s.ip_allowlist.map((e: string) => <span key={e} className="tag m">{e} <button className="linkbtn" aria-label={`Remove ${e}`} onClick={() => save({ ip_allowlist: s.ip_allowlist.filter((x: string) => x !== e) })}>×</button></span>)}
-          <div className="inp mono" style={{ width: 200, height: 28 }}><input placeholder="203.0.113.0/24" value={ip} onChange={(e) => setIp(e.target.value.trim())} /></div>
+          {s.ip_allowlist.map((e: string) => <span key={e} className="tag m">{e} <button className="linkbtn" aria-label={`Remove ${e}`} disabled={me?.role !== 'owner'} onClick={() => save({ ip_allowlist: s.ip_allowlist.filter((x: string) => x !== e) })}>×</button></span>)}
+          <div className="inp mono" style={{ width: 200, height: 28 }}><input placeholder="203.0.113.0/24" aria-label="IP or range" disabled={me?.role !== 'owner'} value={ip} onChange={(e) => setIp(e.target.value.trim())} /></div>
           <button className="btn sm" disabled={!ip} onClick={() => { void save({ ip_allowlist: [...s.ip_allowlist, ip] }); setIp(''); }}><Icon n="plus" />Add range</button>
         </div>
       </Field>

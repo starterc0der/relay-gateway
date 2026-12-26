@@ -10,12 +10,21 @@ const env = (k: string, d?: string) => {
   return v;
 };
 
+/** TRUST_PROXY: empty = no proxy (use the socket address), else the proxy IPs/CIDRs. Never `true`: that trusts any X-Forwarded-For. */
+export function parseTrustProxy(v: string): false | string[] {
+  v = v.trim();
+  if (!v || v === 'false') return false;
+  if (v === 'true') throw new Error('TRUST_PROXY=true would trust a spoofed X-Forwarded-For; give the proxy IP instead (e.g. 127.0.0.1)');
+  return v.split(',').map((s) => s.trim()).filter(Boolean);
+}
+
 export const config = {
   port: Number(env('PORT', '4000')),
   databaseUrl: env('DATABASE_URL'),
   redisUrl: env('REDIS_URL'),
   masterKey: env('MASTER_KEY'),
   cookieSecure: env('COOKIE_SECURE', 'false') === 'true',
+  trustProxy: parseTrustProxy(env('TRUST_PROXY', '')),
 };
 if (!/^[0-9a-f]{64}$/i.test(config.masterKey)) throw new Error('MASTER_KEY must be 64 hex chars (openssl rand -hex 32)');
 
@@ -54,16 +63,31 @@ export const secretHash = (secret: string) => crypto.createHmac('sha256', mk).up
 export const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString('base64url');
 
-export function hashPassword(pw: string) {
+// Async scrypt runs on the libuv thread pool, so login attempts can't stall the event loop that also serves /v1.
+const scrypt = (pw: string, salt: Buffer) => new Promise<Buffer>((ok, no) => crypto.scrypt(pw, salt, 64, (e, k) => (e ? no(e) : ok(k))));
+export async function hashPassword(pw: string) {
   const salt = crypto.randomBytes(16);
-  return `${salt.toString('hex')}:${crypto.scryptSync(pw, salt, 64).toString('hex')}`;
+  return `${salt.toString('hex')}:${(await scrypt(pw, salt)).toString('hex')}`;
 }
-export function verifyPassword(pw: string, stored: string | null) {
-  if (!stored) return false;
-  const [salt, hash] = stored.split(':');
-  const a = crypto.scryptSync(pw, Buffer.from(salt, 'hex'), 64);
-  return crypto.timingSafeEqual(a, Buffer.from(hash, 'hex'));
+// Unknown accounts are checked against this, so the response time doesn't reveal which emails exist.
+const DUMMY_HASH = `${'0'.repeat(32)}:${'0'.repeat(128)}`;
+export async function verifyPassword(pw: string, stored: string | null | undefined) {
+  const [salt, hash] = (stored || DUMMY_HASH).split(':');
+  const a = await scrypt(pw, Buffer.from(salt, 'hex'));
+  return crypto.timingSafeEqual(a, Buffer.from(hash, 'hex')) && !!stored;
 }
+
+/**
+ * Failed-login brake shared by every API copy (Redis): 10 attempts per IP and 20 per account per 15 min.
+ * Counted before the password check, so parallel guesses can't slip past it. Returns false when over the limit.
+ */
+export async function loginAllowed(scope: 'admin' | 'portal', ip: string, account: string) {
+  const ipKey = `lf:${scope}:ip:${ip}`, acctKey = `lf:${scope}:acct:${account.trim().toLowerCase()}`;
+  const r = await redis.multi().incr(ipKey).expire(ipKey, 900, 'NX').incr(acctKey).expire(acctKey, 900, 'NX').exec();
+  return Number(r?.[0]?.[1]) <= 10 && Number(r?.[2]?.[1]) <= 20;
+}
+export const loginSucceeded = (scope: 'admin' | 'portal', ip: string, account: string) =>
+  redis.del(`lf:${scope}:ip:${ip}`, `lf:${scope}:acct:${account.trim().toLowerCase()}`);
 
 // RFC 6238 TOTP (SHA-1, 30 s, 6 digits) so any authenticator app works.
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -83,6 +107,13 @@ export function verifyTotp(secret: string, code: string) {
   return [-1, 0, 1].some((d) => totpAt(secret, step + d) === code);
 }
 export { totpAt as _totpAt };
+/** verifyTotp plus replay protection: each code (time step) works only once per user. */
+export async function useTotp(userId: number, secret: string, code: string) {
+  const step = Math.floor(Date.now() / 30000);
+  const d = [-1, 0, 1].find((x) => totpAt(secret, step + x) === code);
+  if (d === undefined) return false;
+  return (await redis.set(`totp:${userId}:${step + d}`, '1', 'EX', 120, 'NX')) === 'OK';
+}
 
 // ---------- settings ----------
 export const DEFAULT_SETTINGS: Record<string, unknown> = {

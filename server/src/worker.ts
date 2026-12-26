@@ -4,6 +4,7 @@ import { migrate, q, newRedis, getSettings } from './core.ts';
 import { healthTick } from './worker/health.ts';
 import { onEvent, evaluate } from './worker/alerts.ts';
 import { syncPrices } from './prices.ts';
+import { insertUsage } from './worker/usage.ts';
 
 await migrate();
 const consumer = 'worker'; // fixed name so a restarted worker re-reads entries it never acked
@@ -29,13 +30,8 @@ async function consume(stream: string, handle: (batch: any[]) => Promise<void>) 
   }
 }
 
-const COLS = ['request_id', 'at', 'client_id', 'client_key_id', 'route', 'provider', 'model', 'key_id', 'attempts', 'attempt_log', 'status', 'http_status', 'error_class', 'latency_ms', 'tokens_in', 'tokens_out', 'cost', 'list_cost', 'estimated', 'stream'];
-
 void consume('stream:usage', async (batch) => {
-  const params: unknown[] = [];
-  const rows = batch.map((e) => `(${COLS.map((c) => { params.push(c === 'attempt_log' ? JSON.stringify(e[c]) : e[c]); return `$${params.length}`; }).join(',')})`);
-  // request_id is the primary key, so a replayed event is ignored (at-least-once delivery).
-  await q(`insert into usage_events(${COLS.join(',')}) values ${rows.join(',')} on conflict (request_id) do nothing`, params);
+  await insertUsage(batch);
   const keyIds = [...new Set(batch.map((e) => e.key_id).filter(Boolean))];
   const ckIds = [...new Set(batch.map((e) => e.client_key_id).filter(Boolean))];
   if (keyIds.length) await q('update provider_keys set last_used_at = now() where id = any($1)', [keyIds]);

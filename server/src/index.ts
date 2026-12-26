@@ -22,7 +22,7 @@ import { checkMonitor } from './worker/alerts.ts';
 await migrate();
 await startCacheLoop();
 
-const app = Fastify({ logger: { level: 'warn' }, trustProxy: true, bodyLimit: 4 * 1024 * 1024 });
+const app = Fastify({ logger: { level: 'warn' }, trustProxy: config.trustProxy, bodyLimit: 4 * 1024 * 1024 });
 await app.register(cookie);
 
 app.setErrorHandler((err: any, _req, reply) => {
@@ -46,6 +46,11 @@ app.get('/healthz', async () => ({ ok: true }));
 const dist = fileURLToPath(new URL('../../web/dist', import.meta.url));
 if (existsSync(dist)) {
   await app.register(fstatic, { root: dist });
+  // Runs of slashes make react-router 6's trailing-slash regex very slow in the browser (GHSA-x8j4-g9rr-8j87): send the collapsed path instead.
+  app.addHook('onRequest', async (req, reply) => {
+    const [path, query] = req.url.split(/\?(.*)/s);
+    if (/\/{2,}/.test(path) && !path.startsWith('/api/') && !path.startsWith('/v1/')) return reply.redirect(path.replace(/\/{2,}/g, '/') + (query ? `?${query}` : ''), 301);
+  });
   app.setNotFoundHandler((req, reply) =>
     req.url.startsWith('/api/') || req.url.startsWith('/v1/') ? reply.code(404).send({ error: 'not_found' }) : reply.sendFile('index.html'));
 }

@@ -4,6 +4,7 @@ import { createContext, Fragment, useCallback, useContext, useEffect, useRef, us
 import { createPortal } from 'react-dom';
 import { ICONS } from './icons';
 import { parseMd, inline, type Inline } from './markdown';
+import { csvCell } from './csv';
 
 // ---------- API ----------
 export class ApiError extends Error { status: number; code?: string; constructor(status: number, message: string, code?: string) { super(message); this.status = status; this.code = code; } }
@@ -324,8 +325,7 @@ export function Loading({ error }: { error?: string | null }) {
 export function downloadCsv(name: string, rows: Record<string, unknown>[]) {
   if (!rows.length) return;
   const cols = Object.keys(rows[0]);
-  const esc = (v: unknown) => { const s = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const csv = [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\n');
+  const csv = [cols.join(','), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(','))].join('\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   a.download = `${name}-${new Date().toISOString().slice(0, 10)}.csv`;

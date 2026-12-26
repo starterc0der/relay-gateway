@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { q, q1, redis, audit, getSettings, setSettings, hashPassword, randomToken } from '../core.ts';
-import { bad, notFound, ownerOnly } from './util.ts';
+import { bad, notFound, ownerOnly, HttpError } from './util.ts';
 
 const EDITABLE = ['workspace_name', 'require_2fa', 'ip_allowlist', 'store_bodies', 'retention_days', 'default_markup_pct', 'currency', 'public_base_url'];
 
@@ -18,6 +18,7 @@ export function registerSettings(r: FastifyInstance) {
     if (req.admin!.role === 'viewer') throw bad('Viewers cannot change settings');
     const b = req.body as any;
     const patch = Object.fromEntries(Object.entries(b).filter(([k]) => EDITABLE.includes(k)));
+    if (('require_2fa' in patch || 'ip_allowlist' in patch) && req.admin!.role !== 'owner') throw new HttpError(403, 'Only an Owner can change 2FA and IP allowlist settings');
     if ('retention_days' in patch && !(Number(patch.retention_days) >= 1 && Number(patch.retention_days) <= 400)) throw bad('Retention must be 1-400 days');
     if ('ip_allowlist' in patch) {
       if (!Array.isArray(patch.ip_allowlist)) throw bad('ip_allowlist must be a list');
@@ -42,7 +43,7 @@ export function registerSettings(r: FastifyInstance) {
     if (!['owner', 'admin', 'viewer'].includes(role)) throw bad('Role must be owner, admin or viewer');
     if (await q1('select 1 from admin_users where email=lower($1)', [email])) throw bad('This email is already a member');
     const password = randomToken(12);
-    await q('insert into admin_users(email,name,password_hash,role) values(lower($1),$2,$3,$4)', [email, name, hashPassword(password), role]);
+    await q('insert into admin_users(email,name,password_hash,role) values(lower($1),$2,$3,$4)', [email, name, await hashPassword(password), role]);
     await audit(req.admin!.email, `Invited ${role}`, email);
     return { password }; // shown once; the member changes it after signing in
   });
