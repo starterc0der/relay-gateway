@@ -207,31 +207,39 @@ function Catalog() {
   const [q, setQ] = useState('');
   const [free, setFree] = useState('');
   const [used, setUsed] = useState(false);
-  const { data, reload } = useApi(`/api/admin/models?q=${encodeURIComponent(q)}&free=${free}&used=${used}`, { poll: false });
+  const [page, setPage] = useState(1);
+  const { data, reload } = useApi(`/api/admin/models?q=${encodeURIComponent(q)}&free=${free}&used=${used}&page=${page}`, { poll: false });
+  const pages = data ? Math.max(1, Math.ceil(data.count / data.size)) : 1;
   const [edit, setEdit] = useState<any>(null);
   const { run, busy } = useAction();
   return <Card title="Model catalog" sub={data ? `${data.total} models synced from the provider · prices per 1M tokens` : ''} body={false}
     right={<><button className="btn sm" disabled={busy} onClick={async () => { await run(() => api('/api/admin/models/sync', { body: {} }), 'Catalog synced'); void reload(); }}><Icon n="refresh" />Sync now</button>
       <button className="btn sm ghost" disabled={busy} onClick={async () => { if (confirm('Drop all manual price overrides and resync?')) { await run(() => api('/api/admin/models/sync', { body: { reset: true } }), 'Reset to provider prices'); void reload(); } }}>Reset to provider defaults</button></>}>
     <div className="toolbar">
-      <div className="inp" style={{ width: 260 }}><Icon n="search" /><input placeholder="Search models" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      <div className="seg txt"><button className={free === '' ? 'on' : ''} onClick={() => setFree('')}>All</button><button className={free === 'true' ? 'on' : ''} onClick={() => setFree('true')}>Free</button><button className={free === 'false' ? 'on' : ''} onClick={() => setFree('false')}>Paid</button></div>
-      <button className={`chip${used ? ' on' : ''}`} onClick={() => setUsed(!used)}>Used in routes</button>
+      <div className="inp" style={{ width: 260 }}><Icon n="search" /><input placeholder="Search models" aria-label="Search models" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div>
+      <div className="seg txt"><button className={free === '' ? 'on' : ''} onClick={() => { setFree(''); setPage(1); }}>All</button><button className={free === 'true' ? 'on' : ''} onClick={() => { setFree('true'); setPage(1); }}>Free</button><button className={free === 'false' ? 'on' : ''} onClick={() => { setFree('false'); setPage(1); }}>Paid</button></div>
+      <button className={`chip${used ? ' on' : ''}`} onClick={() => { setUsed(!used); setPage(1); }}>Used in routes</button>
     </div>
     {!data ? <Loading /> : <div className="tw"><table className="tbl dense"><thead><tr><th>Model</th><th>Provider</th><th className="r">Context</th><th className="r">Input $/1M</th><th className="r">Output $/1M</th><th>Equivalent pricing</th><th /></tr></thead>
       <tbody>{data.models.map((m: any) => <tr key={m.model}>
-        <td><span className="mono fg">{m.model}</span>{m.used && <span className="tag" style={{ marginLeft: 6 }}>in use</span>}{m.override && <span className="tag" style={{ marginLeft: 6 }}>override</span>}</td>
+        <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}><span className="mono fg">{m.model}</span>{m.used && <span className="tag" style={{ marginLeft: 6 }}>in use</span>}{m.override && <span className="tag" style={{ marginLeft: 6 }}>override</span>}</td>
         <td><span className="pv"><i className="pd" style={{ background: PROVIDER_COLOR(m.provider) }} />{PROVIDER_NAME[m.provider] ?? m.provider}</span></td>
         <td className="r n t2">{m.context_length ? `${Math.round(m.context_length / 1000)}k` : '—'}</td>
         {edit?.model === m.model ? <>
-          <td className="r"><div className="inp mono" style={{ width: 100 }}><input value={edit.input_per_m} onChange={(e) => setEdit({ ...edit, input_per_m: e.target.value })} /></div></td>
-          <td className="r"><div className="inp mono" style={{ width: 100 }}><input value={edit.output_per_m} onChange={(e) => setEdit({ ...edit, output_per_m: e.target.value })} /></div></td>
-          <td /><td className="r"><button className="btn sm pri" onClick={async () => { await run(() => api('/api/admin/models', { method: 'PATCH', body: { provider: m.provider, model: m.model, input_per_m: Number(edit.input_per_m), output_per_m: Number(edit.output_per_m) } }), 'Price saved'); setEdit(null); void reload(); }}>Save</button></td>
+          <td className="r"><div className="inp mono" style={{ width: 100 }}><input value={edit.input_per_m} onChange={(e) => setEdit({ ...edit, input_per_m: e.target.value })} onKeyDown={(e) => e.key === 'Escape' && setEdit(null)} aria-label="Input price per 1M tokens" /></div></td>
+          <td className="r"><div className="inp mono" style={{ width: 100 }}><input value={edit.output_per_m} onChange={(e) => setEdit({ ...edit, output_per_m: e.target.value })} onKeyDown={(e) => e.key === 'Escape' && setEdit(null)} aria-label="Output price per 1M tokens" /></div></td>
+          <td><div style={{ display: 'inline-flex', gap: 6 }}><button className="btn sm" onClick={() => setEdit(null)}>Cancel</button><button className="btn sm pri" disabled={busy} onClick={async () => { if (await run(() => api('/api/admin/models', { method: 'PATCH', body: { provider: m.provider, model: m.model, input_per_m: Number(edit.input_per_m), output_per_m: Number(edit.output_per_m) } }), 'Price saved')) { setEdit(null); void reload(); } }}>Save</button></div></td><td />
         </> : <>
           <td className="r n">{fmtUsd(m.input_per_m, true)}</td><td className="r n">{fmtUsd(m.output_per_m, true)}</td>
           <td className="t3 mono" style={{ fontSize: 11.5 }}>{m.is_free ? (m.ref_model ? `valued as ${m.ref_model}` : 'no paid twin: $0') : ''}</td>
           <td className="r"><button className="ibtn s" aria-label="Edit price" onClick={() => setEdit({ model: m.model, input_per_m: m.input_per_m, output_per_m: m.output_per_m })}><Icon n="edit" /></button></td>
         </>}
       </tr>)}</tbody></table></div>}
+    {data && data.count > data.size && <nav className="pager" aria-label="Model catalog pages">
+      <span className="t3">{(data.page - 1) * data.size + 1}–{Math.min(data.page * data.size, data.count)} of {data.count}</span>
+      <button className="btn sm" disabled={page <= 1} onClick={() => setPage(page - 1)}><Icon n="chevLeft" />Previous</button>
+      <span className="t2">Page {page} of {pages}</span>
+      <button className="btn sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next<Icon n="chevRight" /></button>
+    </nav>}
   </Card>;
 }

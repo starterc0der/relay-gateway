@@ -117,3 +117,7 @@ body { background: #121417; }
 .rl .ch { flex-wrap: wrap; row-gap: 6px; }
 .rl .chip { max-width: 100%; height: auto; min-height: 30px; white-space: normal; }
 .rl .chip .mono { overflow-wrap: anywhere; min-width: 0; }
+/* wide tables (Provider Keys) wrap cell text instead of scrolling sideways on laptop screens */
+.rl .tbl.fit th, .rl .tbl.fit td { white-space: normal; }
+.rl .pager { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 12.5px; }
+.rl .pager > span:first-child { margin-right: auto; }

@@ -71,7 +71,7 @@ export function Keys() {
         <button className="btn sm ghost" onClick={() => setSel(new Set())}>Clear</button>
       </div>}
       {!data.length ? <div className="cb2"><Empty icon="key" title="No provider keys yet" text="Add an OpenRouter key to start routing traffic."><button className="btn pri" onClick={() => setParams({ add: '1' })}><Icon n="plus" />Add key</button></Empty></div> :
-      <div className="tw"><table className="tbl" style={{ minWidth: 1180 }}>
+      <div className="tw"><table className="tbl fit">
         <thead><tr>
           <th scope="col" style={{ width: 32 }}><span className={`cb${sel.size && sel.size === rows.length ? ' on' : ''} clickable`} onClick={() => setSel(sel.size === rows.length ? new Set() : new Set(rows.map((k) => k.id)))}>{sel.size === rows.length && sel.size > 0 && <Icon n="check" />}</span></th>
           <th scope="col">Label</th><th scope="col">Provider</th><th scope="col">Key</th><th scope="col">Status</th><th scope="col">Circuit</th><th scope="col">Last check</th>

@@ -13,6 +13,7 @@ export const ICONS: Record<string, string> = {
   key: "<circle cx=\"8\" cy=\"15\" r=\"4\"/><path d=\"m10.8 12.2 9.2-9.2M16 7l3 3M14 9l2 2\"/>",
   undo: "<path d=\"M3 12a9 9 0 1 0 3-6.700M3 4v5h5\"/>",
   chevRight: "<path d=\"m9 6 6 6-6 6\"/>",
+  chevLeft: "<path d=\"m15 6-6 6 6 6\"/>",
   edit: "<path d=\"M4 20h4L19 9l-4-4L4 16v4zM13.500 6.500l4 4\"/>",
   ban: "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"m5.600 5.600 12.800 12.800\"/>",
   pulse: "<path d=\"M3 12h4l2.500-7 5 14 2.500-7H21\"/>",

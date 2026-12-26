@@ -136,12 +136,15 @@ export function registerRoutes(r: FastifyInstance) {
 
   // ---------- model catalog ----------
   r.get('/api/admin/models', async (req) => {
-    const { q: search = '', free, used } = req.query as any;
-    const usedModels = (await q('select distinct provider, model from route_targets')).map((x) => `${x.provider}/${x.model}`);
-    const rows = await q(`select * from model_prices where ($1 = '' or model ilike '%' || $1 || '%' or name ilike '%' || $1 || '%')
-      and ($2::boolean is null or is_free = $2) order by is_free desc, model limit 500`, [search, free === undefined || free === '' ? null : free === 'true']);
-    const list = rows.map((m) => ({ ...m, used: usedModels.includes(`${m.provider}/${m.model}`) }));
-    return { models: used === 'true' ? list.filter((m) => m.used) : list, total: (await q1('select count(*)::int n from model_prices')).n };
+    const { q: search = '', free, used, page } = req.query as any;
+    const size = page === undefined ? 500 : 50, p = Math.max(1, Math.floor(Number(page)) || 1); // the chain picker asks without a page and gets the first 500
+    const where = `($1 = '' or model ilike '%' || $1 || '%' or name ilike '%' || $1 || '%') and ($2::boolean is null or is_free = $2)
+      and (not $3 or exists(select 1 from route_targets t where t.provider=m.provider and t.model=m.model))`;
+    const args = [String(search), free === undefined || free === '' ? null : free === 'true', used === 'true'];
+    const rows = await q(`select m.*, exists(select 1 from route_targets t where t.provider=m.provider and t.model=m.model) used
+      from model_prices m where ${where} order by is_free desc, model limit ${size} offset ${(p - 1) * size}`, args);
+    const count = (await q1(`select count(*)::int n from model_prices m where ${where}`, args)).n;
+    return { models: rows, count, page: p, size, total: (await q1('select count(*)::int n from model_prices')).n };
   });
   r.patch('/api/admin/models', async (req) => {
     const { provider, model, input_per_m, output_per_m } = req.body as any;
