@@ -47,7 +47,7 @@ export async function setState(id: number, next: Omit<KeyState, 'at'>) {
   await redis.hset('keystate', String(id), JSON.stringify(st));
   if (cur?.s === st.s && cur?.reason === st.reason) return st;
   const ev = { kind: 'state', keyId: id, from: cur?.s ?? null, to: st.s, reason: st.reason ?? null, until: st.until ?? null, at: st.at };
-  await redis.xadd('stream:events', 'MAXLEN', '~', '100000', '*', 'e', JSON.stringify(ev));
+  await redis.xadd('stream:events', 'MAXLEN', '~', '5000', '*', 'e', JSON.stringify(ev));
   await redis.publish('keystate', JSON.stringify(ev));
   return st;
 }
@@ -70,6 +70,6 @@ export async function applyError(id: number, err: Classified, s: BreakerSettings
 export async function disableModel(id: number, model: string, reason: string) {
   if (await redis.sadd(`kdm:${id}`, model)) {
     const ev = { kind: 'model_disabled', keyId: id, model, reason, at: Date.now() };
-    await redis.xadd('stream:events', 'MAXLEN', '~', '100000', '*', 'e', JSON.stringify(ev));
+    await redis.xadd('stream:events', 'MAXLEN', '~', '5000', '*', 'e', JSON.stringify(ev));
   }
 }

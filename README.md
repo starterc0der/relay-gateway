@@ -117,6 +117,13 @@ When a key leaves cooldown it gets one 1-token probe on the probe model (set und
 | `COOKIE_SECURE` | `false` | Set `true` when the dashboard is served over HTTPS |
 | `TRUST_PROXY` | empty | Only behind a reverse proxy or tunnel: its IP or CIDR (e.g. `127.0.0.1`), so login limits see real client IPs. Leave empty when clients connect directly. |
 
+## Deploying (Vercel + Render + Neon + Redis)
+
+- **Render web service** (API and worker in one service; free Render has no background worker): Root directory `server`, build `npm ci`, start `npm start`. Env: `MASTER_KEY`, `DATABASE_URL` (Neon, with `?sslmode=require`), `REDIS_URL` (`rediss://...`), `COOKIE_SECURE=true`. If either process dies, `npm start` exits and Render restarts the service.
+- **Vercel** (dashboard): Root directory `web`. Replace `YOUR-APP.onrender.com` in `web/vercel.json` with the Render address. The rewrites make `/api` and `/v1` same-site, so the login cookie works.
+- **Settings › Public API base URL**: set it to the Render address, so client snippets point straight at the API.
+- **Keep-alive**: `GET /healthz` returns `{"ok":true}` without touching the database or Redis. Ping it at least every 14 minutes so the free Render service doesn't sleep.
+
 ## Adding a provider
 
 1. Implement `ProviderAdapter` in `server/src/providers/types.ts`: `chat`, `classify`, `checkKey`, `probe` and `listModels`.

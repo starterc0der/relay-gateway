@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "bash -c 'node src/worker.ts & node src/index.ts & wait -n; kill $(jobs -p); exit 1'",
     "api": "node --env-file=../.env --watch src/index.ts",
     "worker": "node --env-file=../.env --watch src/worker.ts",
     "test": "node --env-file=../.env --test --test-force-exit test/"
@@ -18,5 +19,8 @@
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "typescript": "^7.1.2"
+  },
+  "engines": {
+    "node": ">=26"
   }
 }

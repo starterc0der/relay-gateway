@@ -119,7 +119,8 @@ export function registerGateway(app: FastifyInstance) {
         status: e.status, http_status: e.http, error_class: e.cls ?? null, latency_ms: Date.now() - started,
         tokens_in: tin, tokens_out: tout, cost, list_cost: listCost, estimated: !!e.estimated, stream,
       };
-      const p = redis.pipeline().xadd('stream:usage', 'MAXLEN', '~', '1000000', '*', 'e', JSON.stringify(ev));
+      // shortcut: keeps the last ~10k events (fits a 25 MB Redis); the worker copies them to Postgres within seconds, so only a worker outage longer than 10k requests loses usage rows. Raise with a bigger Redis.
+      const p = redis.pipeline().xadd('stream:usage', 'MAXLEN', '~', '10000', '*', 'e', JSON.stringify(ev));
       if (isInternal(req)) p.set(`trace:${requestId}`, JSON.stringify({ ...ev, key_label: e.key?.label ?? null }), 'EX', 600); // read back by the Playground
       const delta = tin + tout - reserved; reserved = 0; // replace the reservation with what was really used
       if (delta) p.incrby(quotaKey, delta).expire(quotaKey, 40 * 86400);
@@ -210,7 +211,7 @@ export function registerGateway(app: FastifyInstance) {
 
     await emit({ status: 'failed', http: 503, cls: lastErr?.cls ?? 'route_exhausted' });
     if (reply.sent || reply.raw.headersSent) return;
-    await redis.xadd('stream:events', 'MAXLEN', '~', '100000', '*', 'e', JSON.stringify({ kind: 'route_exhausted', route: route.name, cls: lastErr?.cls ?? null, timedOut: Date.now() >= deadline, at: Date.now() }));
+    await redis.xadd('stream:events', 'MAXLEN', '~', '5000', '*', 'e', JSON.stringify({ kind: 'route_exhausted', route: route.name, cls: lastErr?.cls ?? null, timedOut: Date.now() >= deadline, at: Date.now() }));
     return fail(reply, 503, 'route_exhausted', 'No healthy upstream could serve this request. Please retry shortly.');
   });
 }
