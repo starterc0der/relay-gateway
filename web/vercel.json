@@ -1,7 +1,7 @@
 {
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://YOUR-APP.onrender.com/api/:path*" },
-    { "source": "/v1/:path*", "destination": "https://YOUR-APP.onrender.com/v1/:path*" },
+    { "source": "/api/:path*", "destination": "https://relay-gateway-ulms.onrender.com/api/:path*" },
+    { "source": "/v1/:path*", "destination": "https://relay-gateway-ulms.onrender.com/v1/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }
