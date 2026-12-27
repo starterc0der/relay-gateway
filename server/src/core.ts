@@ -38,11 +38,16 @@ export const redis = new Redis(config.redisUrl, { maxRetriesPerRequest: 2 });
 export const newRedis = () => new Redis(config.redisUrl); // for blocking reads / subscribers
 
 export async function migrate() {
-  await db.query(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
-  // backfill keys saved before secret_hash existed; an existing duplicate keeps null (allowed by the unique index)
-  for (const k of await q('select id, secret_enc from provider_keys where secret_hash is null'))
-    await q('update provider_keys set secret_hash=$2 where id=$1', [k.id, secretHash(decrypt(k.secret_enc))]).catch(() => {});
-  await seedDefaults();
+  // API and worker start together: one lock so they don't both create the same tables on a fresh database
+  const c = await db.connect();
+  try {
+    await c.query('select pg_advisory_lock(7210002)');
+    await c.query(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+    // backfill keys saved before secret_hash existed; an existing duplicate keeps null (allowed by the unique index)
+    for (const k of await q('select id, secret_enc from provider_keys where secret_hash is null'))
+      await q('update provider_keys set secret_hash=$2 where id=$1', [k.id, secretHash(decrypt(k.secret_enc))]).catch(() => {});
+    await seedDefaults(); // inside the lock too, so the built-in alert rules are seeded once
+  } finally { await c.query('select pg_advisory_unlock(7210002)').catch(() => {}); c.release(); }
 }
 
 // ---------- crypto ----------

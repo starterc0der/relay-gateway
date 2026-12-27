@@ -41,9 +41,6 @@ create table if not exists provider_keys (
   last_used_at timestamptz
 );
 
--- streaming only: give up on a try that sends no first token in time and move to the next model (null = off)
-alter table routes add column if not exists first_token_ms int;
-
 -- keyed hash of the secret: lets us spot a key added twice without storing or comparing the plain key
 alter table provider_keys add column if not exists secret_hash text;
 create unique index if not exists provider_keys_secret_hash on provider_keys (provider, secret_hash);
@@ -76,6 +73,8 @@ create table if not exists routes (
   enabled boolean not null default true,
   created_at timestamptz not null default now()
 );
+-- streaming only: give up on a try that sends no first token in time and move to the next model (null = off)
+alter table routes add column if not exists first_token_ms int;
 
 create table if not exists route_targets (
   id serial primary key,
