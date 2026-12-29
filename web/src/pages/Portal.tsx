@@ -1,6 +1,6 @@
 // Client portal: separate sign-in, scoped to one client.
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Logo, AppCtx, api, Icon, Kpi, Card, Loading, Empty, St, Secret, LineChart, Bar, Delta, delta, fmtNum, fmtPct, fmtDate, ago } from '../lib';
+import { Logo, AppCtx, api, Icon, Input, Kpi, Card, Loading, Empty, St, Secret, LineChart, Bar, Delta, delta, fmtNum, fmtPct, fmtDate, ago } from '../lib';
 import { AuthShell } from './Auth';
 
 export function Portal() {
@@ -26,7 +26,7 @@ function PortalLogin({ theme, onDone }: { theme: string; onDone: () => void }) {
   return <AuthShell theme={theme} title="Sign in to your portal" sub="See your usage, manage your API keys and check Relay status.">
     <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="fld"><label htmlFor="pe">Email</label><div className="inp"><Icon n="mail" /><input id="pe" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} autoComplete="username" required /></div></div>
-      <div className="fld"><label htmlFor="pp">Password</label><div className="inp"><Icon n="lock" /><input id="pp" type="password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="current-password" required /></div></div>
+      <div className="fld"><label htmlFor="pp">Password</label><Input id="pp" type="password" icon="lock" value={f.password} onChange={(v) => setF({ ...f, password: v })} autoComplete="current-password" required /></div>
       {err && <div className="callout down" role="alert"><Icon n="crit" />{err}</div>}
       <button className="btn pri" style={{ justifyContent: 'center', height: 40 }}>Sign in</button>
     </form>

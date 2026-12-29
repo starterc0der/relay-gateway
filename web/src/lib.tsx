@@ -17,7 +17,9 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     credentials: 'same-origin',
   });
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: any = null;
+  // a sleeping or restarting backend can answer with an HTML page instead of JSON
+  try { data = text ? JSON.parse(text) : null; } catch { throw new ApiError(res.status, `The server isn't ready (HTTP ${res.status}). It may be waking up: wait a minute and try again.`); }
   if (!res.ok) {
     if (res.status === 401 && path.startsWith('/api/admin/') && !path.startsWith('/api/admin/auth/')) window.dispatchEvent(new Event('relay:unauth'));
     throw new ApiError(res.status, data?.message ?? data?.error ?? `HTTP ${res.status}`, data?.error);
@@ -230,8 +232,11 @@ export function Seg<T extends string>({ value, options, onChange, label }: { val
 export function Field({ label, hint, children, style }: { label: string; hint?: ReactNode; children: ReactNode; style?: React.CSSProperties }) {
   return <div className="fld" style={style}><label>{label}</label>{children}{hint && <span className="hint">{hint}</span>}</div>;
 }
-export function Input({ value, onChange, unit, mono, icon, ...rest }: { value: any; onChange: (v: string) => void; unit?: string; mono?: boolean; icon?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
-  return <div className={`inp${mono ? ' mono' : ''}`}>{icon && <Icon n={icon} />}<input value={value ?? ''} onChange={(e) => onChange(e.target.value)} {...rest} />{unit && <span className="u">{unit}</span>}</div>;
+export function Input({ value, onChange, unit, mono, icon, type, ...rest }: { value: any; onChange: (v: string) => void; unit?: string; mono?: boolean; icon?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  const [show, setShow] = useState(false);
+  const pw = type === 'password';
+  return <div className={`inp${mono ? ' mono' : ''}`}>{icon && <Icon n={icon} />}<input type={pw && show ? 'text' : type} value={value ?? ''} onChange={(e) => onChange(e.target.value)} {...rest} />{unit && <span className="u">{unit}</span>}
+    {pw && <button type="button" className="eye" onClick={() => setShow(!show)} aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show} title={show ? 'Hide password' : 'Show password'}><Icon n={show ? 'eyeOff' : 'eye'} /></button>}</div>;
 }
 // Custom dropdown (select-only combobox): keyboard Up/Down/Home/End/Enter/Space/Esc, type a letter to jump, click outside closes.
 // The list is portalled to the theme root so drawers and scrolling tables can't clip it.

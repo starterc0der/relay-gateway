@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Logo, api, Icon, useApp } from '../lib';
+import { Logo, api, Icon, Input, useApp } from '../lib';
 
 export function AuthShell({ theme, title, sub, children }: { theme: string; title: string; sub: string; children: ReactNode }) {
   return (
@@ -43,7 +43,7 @@ export function AuthPage({ mode, onDone }: { mode: 'setup' | 'login'; onDone: ()
       <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {mode === 'setup' && <div className="fld"><label htmlFor="nm">Your name</label><div className="inp"><input id="nm" value={f.name} onChange={set('name')} autoComplete="name" required /></div></div>}
         <div className="fld"><label htmlFor="em">Email</label><div className="inp"><Icon n="mail" /><input id="em" type="email" value={f.email} onChange={set('email')} autoComplete="username" required /></div></div>
-        <div className="fld"><label htmlFor="pw">Password</label><div className="inp"><Icon n="lock" /><input id="pw" type="password" value={f.password} onChange={set('password')} autoComplete={mode === 'setup' ? 'new-password' : 'current-password'} required minLength={mode === 'setup' ? 10 : undefined} /></div>
+        <div className="fld"><label htmlFor="pw">Password</label><Input id="pw" type="password" icon="lock" value={f.password} onChange={(v) => setF({ ...f, password: v })} autoComplete={mode === 'setup' ? 'new-password' : 'current-password'} required minLength={mode === 'setup' ? 10 : undefined} />
           {mode === 'setup' && <span className="hint">At least 10 characters.</span>}</div>
         {needCode && <div className="fld"><label htmlFor="cd">Authenticator code</label><div className="inp mono"><Icon n="shield" /><input id="cd" inputMode="numeric" autoComplete="one-time-code" value={f.code} onChange={set('code')} autoFocus /></div></div>}
         {err && <div className="callout down" role="alert"><Icon n="crit" />{err}</div>}

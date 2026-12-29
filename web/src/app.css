@@ -33,6 +33,9 @@ body { background: #121417; }
 ::view-transition-new(root) { z-index: 2; }
 /* Real data has variable widths: size table columns by content, scroll the wrapper. */
 .rl table.tbl { table-layout: auto; }
+.rl .inp .eye { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-right: -6px; border: 0; border-radius: 6px; background: none; color: var(--tx3); cursor: pointer; }
+.rl .inp .eye:hover { color: var(--tx); }
+.rl .inp .eye:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--foln); }
 .rl .inp:focus-within { border-color: var(--acc); box-shadow: 0 0 0 3px var(--accbg); }
 /* Sidebar stays full height while the page scrolls. */
 .rl .side { position: sticky; top: 0; height: 100vh; overflow-y: auto; }
