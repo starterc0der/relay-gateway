@@ -179,3 +179,12 @@ test('a TOTP code works once', async () => {
   assert.equal(await useTotp(user, secret, '000000') && code !== '000000', false);
   redis.disconnect();
 });
+
+test('probe model: per-provider setting, else built-in, else global', async () => {
+  const { probeModelFor } = await import('../src/providers/index.ts');
+  const s = { probe_model: 'liquid/lfm-3-1.7b:free', probe_models: { groq: 'qwen/qwen3.8-27b' } };
+  assert.equal(probeModelFor('groq', s), 'qwen/qwen3.8-27b');                      // setting wins
+  assert.equal(probeModelFor('nvidia', s), 'nvidia/nemotron-3.5-lightning-30b-a3b'); // built-in
+  assert.equal(probeModelFor('openrouter', s), 'liquid/lfm-3-1.7b:free');           // global fallback
+  assert.equal(probeModelFor('groq', { probe_model: 'x', probe_models: { groq: '' } }), 'openai/gpt-oss-20b'); // empty = default
+});

@@ -131,6 +131,7 @@ export const DEFAULT_SETTINGS: Record<string, unknown> = {
   currency: 'USD',
   probe_interval_s: 60,
   probe_model: 'liquid/lfm-3-1.7b:free',
+  probe_models: {} as Record<string, string>, // per provider; empty = provider default
   failure_threshold: 3,
   failure_window_s: 60,
   cooldown_base_s: 30,

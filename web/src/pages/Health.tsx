@@ -79,13 +79,14 @@ export function Health() {
       </Card>
     </>}
 
-    <ProbeSettings settings={data.settings} onSaved={reload} />
+    <ProbeSettings settings={data.settings} providers={data.probeProviders ?? []} onSaved={reload} />
   </>;
 }
 
-function ProbeSettings({ settings, onSaved }: { settings: any; onSaved: () => void }) {
-  const [f, setF] = useState<any>(settings);
-  useEffect(() => setF(settings), [settings]);
+function ProbeSettings({ settings, providers, onSaved }: { settings: any; providers: { id: string; name: string; model: string; default: string }[]; onSaved: () => void }) {
+  const init = () => ({ ...settings, probe_models: Object.fromEntries(providers.map((p) => [p.id, p.model])) });
+  const [f, setF] = useState<any>(init);
+  useEffect(() => setF(init()), [settings, providers]);
   const { run, busy } = useAction();
   const set = (k: string) => (v: string) => setF({ ...f, [k]: v });
   const steps: number[] = [];
@@ -99,8 +100,12 @@ function ProbeSettings({ settings, onSaved }: { settings: any; onSaved: () => vo
         <Field label="Failures to cool down" style={{ flex: 1 }}><Input mono value={f.failure_threshold} onChange={set('failure_threshold')} unit="fails" /></Field>
         <Field label="Failure window" style={{ flex: 1 }}><Input mono value={f.failure_window_s} onChange={set('failure_window_s')} unit="sec" /></Field>
       </div>
-      <Field label="Probe model" hint="Used for the one 1-token request when a key leaves cooldown. Pick a small :free model; each probe counts toward that key's free daily requests.">
-        <Input mono value={f.probe_model} onChange={set('probe_model')} />
+      <Field label="Probe model per provider" hint="Used for the one 1-token request when a key leaves cooldown. Pick a small, fast model from that provider's catalog; empty uses the default shown. On OpenRouter use a :free model: each probe counts toward the key's free daily requests.">
+        <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+          {providers.map((p) => <Field key={p.id} label={p.name} style={{ flex: '1 1 220px' }}>
+            <Input mono value={f.probe_models?.[p.id] ?? ''} placeholder={p.default} aria-label={`${p.name} probe model`} onChange={(v) => setF({ ...f, probe_models: { ...f.probe_models, [p.id]: v } })} />
+          </Field>)}
+        </div>
       </Field>
       <div className="row" style={{ gap: 12 }}>
         <Field label="First cooldown" style={{ flex: 1 }}><Input mono value={f.cooldown_base_s} onChange={set('cooldown_base_s')} unit="sec" /></Field>
@@ -110,7 +115,7 @@ function ProbeSettings({ settings, onSaved }: { settings: any; onSaved: () => vo
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{steps.map((s, i) => <span key={i} className="tag mono">{fmt(s)}</span>)}</div>
       </Field>
       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-        <button className="btn" onClick={() => setF(settings)}>Reset</button>
+        <button className="btn" onClick={() => setF(init())}>Reset</button>
         <button className="btn pri" disabled={busy} onClick={async () => { if (await run(() => api('/api/admin/health/settings', { method: 'PATCH', body: f }), 'Probe settings saved')) onSaved(); }}>Save settings</button>
       </div>
     </div>

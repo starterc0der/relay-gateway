@@ -36,7 +36,7 @@ export const groq: ProviderAdapter = {
   id: 'groq',
   name: 'Groq',
   isFreeModel: () => true, // a free Groq plan can call every model, within Groq's rate limits
-  probeModel: 'llama-3.1-8b-instant',
+  probeModel: 'openai/gpt-oss-20b',
 
   chat(secret, body, signal) {
     return fetch(`${BASE}/chat/completions`, { method: 'POST', headers: headers(secret), body: JSON.stringify(body), signal });

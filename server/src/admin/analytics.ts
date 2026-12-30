@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { q, q1, redis, getSettings, setSettings, audit } from '../core.ts';
 import { getStates } from '../keystate.ts';
 import { checkKey } from '../worker/health.ts';
+import { providers, probeModelFor } from '../providers/index.ts';
 import { keySnapshot } from './keys.ts';
 import { parseRange, fill, BIN, bad, notFound } from './util.ts';
 
@@ -149,6 +150,7 @@ export function registerAnalytics(r: FastifyInstance) {
     const lastBy = new Map(last.map((x) => [x.key_id, x])), pBy = new Map(p50.map((x) => [x.key_id, x]));
     return {
       keys: keys.map((k) => ({ ...k, grid: probes.filter((p) => p.key_id === k.id).map((p) => ({ t: p.t, ok: p.ok, kind: p.kind })), last: lastBy.get(k.id) ?? null, probeP50: pBy.get(k.id)?.p50 ?? null, passed: pBy.get(k.id)?.ok ?? 0, probes: pBy.get(k.id)?.n ?? 0 })),
+      probeProviders: Object.values(providers).map((a) => ({ id: a.id, name: a.name, model: s.probe_models?.[a.id] ?? '', default: probeModelFor(a.id, { probe_model: s.probe_model }) })),
       settings: { probe_interval_s: s.probe_interval_s, probe_model: s.probe_model, failure_threshold: s.failure_threshold, failure_window_s: s.failure_window_s, cooldown_base_s: s.cooldown_base_s, cooldown_max_s: s.cooldown_max_s },
       monitorAlive: Date.now() - (Number(await redis.get('hb:health')) || 0) < 120_000,
     };
@@ -162,6 +164,19 @@ export function registerAnalytics(r: FastifyInstance) {
       cooldown_base_s: n('cooldown_base_s', 5, 3600), cooldown_max_s: n('cooldown_max_s', 30, 86400),
     };
     if (b.probe_model !== undefined) patch.probe_model = String(b.probe_model).trim();
+    if (b.probe_models !== undefined) {
+      if (typeof b.probe_models !== 'object' || b.probe_models === null || Array.isArray(b.probe_models)) throw bad('probe_models must be an object');
+      const out: Record<string, string> = {};
+      for (const [id, v] of Object.entries(b.probe_models)) {
+        if (!providers[id]) throw bad(`Unknown provider ${id}`);
+        const m = String(v ?? '').trim();
+        if (!m) continue; // empty = provider default
+        // a typo here would make every probe fail, so the model must be in that provider's catalog
+        if (!(await q1('select 1 from model_prices where provider=$1 and model=$2', [id, m]))) throw bad(`${m} is not in the ${providers[id].name} model catalog`);
+        out[id] = m;
+      }
+      patch.probe_models = out;
+    }
     await setSettings(Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
     await audit(req.admin!.email, 'Changed probe settings', 'health');
     return { ok: true };
