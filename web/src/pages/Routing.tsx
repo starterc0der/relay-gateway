@@ -98,7 +98,7 @@ function RouteEditor({ route, onSaved }: { route: any; onSaved: () => void }) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span className="chain-tier"><Select label="Key tier" value={t.key_tier} onChange={(v) => setTargets(targets.map((x, j) => (j === i ? { ...x, key_tier: v } : x)))} options={[{ v: 'any', l: 'Any key' }, { v: 'free', l: 'Free keys' }, { v: 'paid', l: 'Paid keys' }]} /></span>
                 {live && (live.keys.length ? live.keys.map((k: any) => <span key={k.id} className="chain-key"><Icon n={k.ready ? 'okCircle' : 'timer'} c={`sm ${k.ready ? 'tok' : 'twarn'}`} />{k.label}</span>)
-                  : <span className="t3" style={{ fontSize: 11.5 }}>{t.model.endsWith(':free') ? 'No keys for this provider' : 'Paid model: free-tier keys are never used'}</span>)}
+                  : <span className="t3" style={{ fontSize: 11.5 }}>{t.free ? 'No keys for this provider' : 'Paid model: free-tier keys are never used'}</span>)}
                 {live && <span className="t3 n" style={{ marginLeft: 'auto', fontSize: 11.5 }}>{live.success == null ? 'no traffic in 24h' : `${fmtPct(live.success)} success · ${fmtMs(live.p50)} p50`}</span>}
               </div>
             </div>

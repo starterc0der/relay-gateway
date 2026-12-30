@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { q, q1, redis, audit, utcDay, db } from '../core.ts';
 import { cache, refresh } from '../cache.ts';
 import { getStates } from '../keystate.ts';
-import { plan } from '../router.ts';
+import { plan, isFreeModel } from '../router.ts';
 import { providers } from '../providers/index.ts';
 import { syncPrices } from '../prices.ts';
 import { bad, notFound } from './util.ts';
@@ -60,9 +60,9 @@ export function registerRoutes(r: FastifyInstance) {
         ...rt,
         targets: targets.filter((t) => t.route_id === rt.id).map((t) => {
           const step = steps.find((s: any) => s.target.position === t.position);
-          const eligible = cache.keys.filter((k) => k.provider === t.provider && (t.key_tier === 'any' || k.tier === t.key_tier) && (!t.key_tag || k.tags.includes(t.key_tag)) && (k.tier !== 'free' || t.model.endsWith(':free')));
+          const eligible = cache.keys.filter((k) => k.provider === t.provider && (t.key_tier === 'any' || k.tier === t.key_tier) && (!t.key_tag || k.tags.includes(t.key_tag)) && (k.tier !== 'free' || isFreeModel(t.provider, t.model))); // same rule as the router
           const st = stats.find((s) => s.route === rt.name && s.model === t.model);
-          return { ...t, keys: eligible.map((k) => ({ id: k.id, label: k.label, ready: !!step?.keys.find((x: any) => x.id === k.id) })), healthy: step?.keys.length ?? 0, total: eligible.length, success: st?.n ? st.ok / st.n : null, p50: st?.p50 ?? null };
+          return { ...t, free: isFreeModel(t.provider, t.model), keys: eligible.map((k) => ({ id: k.id, label: k.label, ready: !!step?.keys.find((x: any) => x.id === k.id) })), healthy: step?.keys.length ?? 0, total: eligible.length, success: st?.n ? st.ok / st.n : null, p50: st?.p50 ?? null };
         }),
       });
     }
