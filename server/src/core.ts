@@ -38,16 +38,25 @@ export const redis = new Redis(config.redisUrl, { maxRetriesPerRequest: 2 });
 export const newRedis = () => new Redis(config.redisUrl); // for blocking reads / subscribers
 
 export async function migrate() {
-  // API and worker start together: one lock so they don't both create the same tables on a fresh database
+  // API and worker start together: one lock so they don't both create the same tables on a fresh database.
+  // Transaction-scoped lock: freed at commit/rollback, so it also works behind a pooler (PgBouncer) that
+  // may send an unlock to a different server connection. (7210002 was a session lock that leaked there.)
   const c = await db.connect();
+  const locked = async (fn: () => Promise<unknown>) => {
+    await c.query('begin');
+    try { await c.query('select pg_advisory_xact_lock(7210003)'); await fn(); await c.query('commit'); }
+    catch (e) { await c.query('rollback').catch(() => {}); throw e; }
+  };
   try {
-    await c.query('select pg_advisory_lock(7210002)');
-    await c.query(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
-    // backfill keys saved before secret_hash existed; an existing duplicate keeps null (allowed by the unique index)
-    for (const k of await q('select id, secret_enc from provider_keys where secret_hash is null'))
-      await q('update provider_keys set secret_hash=$2 where id=$1', [k.id, secretHash(decrypt(k.secret_enc))]).catch(() => {});
-    await seedDefaults(); // inside the lock too, so the built-in alert rules are seeded once
-  } finally { await c.query('select pg_advisory_unlock(7210002)').catch(() => {}); c.release(); }
+    await locked(() => c.query(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8')));
+    // second step runs on pool connections, so it needs the tables committed first; the lock still makes it run once
+    await locked(async () => {
+      // backfill keys saved before secret_hash existed; an existing duplicate keeps null (allowed by the unique index)
+      for (const k of await q('select id, secret_enc from provider_keys where secret_hash is null'))
+        await q('update provider_keys set secret_hash=$2 where id=$1', [k.id, secretHash(decrypt(k.secret_enc))]).catch(() => {});
+      await seedDefaults(); // built-in alert rules seeded once
+    });
+  } finally { c.release(); }
 }
 
 // ---------- crypto ----------
