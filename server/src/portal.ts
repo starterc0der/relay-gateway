@@ -1,8 +1,9 @@
 // Client portal: a bot owner sees only their own usage, quota, keys and status.
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { q, q1, redis, sha256, randomToken, verifyPassword, utcMonth, config, getSettings, loginAllowed, loginSucceeded } from './core.ts';
+import { q, q1, redis, audit, sha256, randomToken, verifyPassword, utcMonth, config, getSettings, loginAllowed, loginSucceeded } from './core.ts';
 import { issueClientKey } from './admin/clients.ts';
 import { bad, notFound, fill, BIN, parseRange } from './admin/util.ts';
+import { validGuardrails, compileGuard } from './guardrails.ts';
 
 const COOKIE = 'relay_portal';
 declare module 'fastify' { interface FastifyRequest { clientId?: number } }
@@ -41,7 +42,7 @@ export function registerPortal(app: FastifyInstance) {
       const id = req.clientId!;
       const rg = parseRange({ range: '24h' });
       const s = await getSettings();
-      const c = await q1('select id, name, contact_email, plan, allowed_routes, monthly_token_quota, rpm_limit, status from clients where id=$1', [id]);
+      const c = await q1(`select id, name, contact_email, plan, allowed_routes, monthly_token_quota, rpm_limit, status, portal_guardrails, guardrails from clients where id=$1`, [id]);
       const kpi = `count(*)::int requests, count(*) filter (where status <> 'failed')::int ok, coalesce(sum(tokens_in),0)::bigint tin, coalesce(sum(tokens_out),0)::bigint tout`;
       const [cur, prev, series, keys, routes] = await Promise.all([
         q1(`select ${kpi} from usage_events where client_id=$1 and at >= $2 and at < $3`, [id, rg.from, rg.to]),
@@ -50,16 +51,26 @@ export function registerPortal(app: FastifyInstance) {
         q('select id, name, prefix, status, created_at, last_used_at from client_keys where client_id=$1 order by created_at desc', [id]),
         q('select name from routes where enabled order by name'),
       ]);
+      // the operator's rules apply but stay private: the client only learns that some exist
+      const { guardrails: op, portal_guardrails, ...client } = c;
+      const guardrails = { ...portal_guardrails, operator: !!compileGuard(op, null) };
       const allowed = routes.map((r) => r.name).filter((n) => !c.allowed_routes.length || c.allowed_routes.includes(n));
       // Status: share of this client's requests that did not end in a 503, per route, over kept history.
       const uptime = await q(`select route, count(*)::int n, count(*) filter (where http_status = 503)::int bad from usage_events where client_id=$1 and route = any($2) group by 1`, [id, allowed]);
       const incidents = await q(`select title, opened_at, resolved_at, subject_id from alerts where type='route_exhausted' and subject_id = any($1) order by opened_at desc limit 5`, [allowed]);
       return {
-        client: c, cur, prev, series: fill(series, rg, { requests: 0 }), keys,
+        client, guardrails, cur, prev, series: fill(series, rg, { requests: 0 }), keys,
         quotaUsed: Number(await redis.get(`quota:${id}:${utcMonth()}`)) || 0,
         routes: allowed.map((name) => { const u = uptime.find((x) => x.route === name); return { name, uptime: u?.n ? 1 - u.bad / u.n : null }; }),
         incidents, baseUrl: s.public_base_url, paused: s.traffic_paused,
       };
+    });
+
+    // The client's own guardrails; they add to the operator's and can't remove them.
+    r.put('/api/portal/guardrails', async (req) => {
+      const c = await q1('update clients set portal_guardrails=$2 where id=$1 returning name', [req.clientId, JSON.stringify(validGuardrails(req.body))]);
+      await audit('client portal', 'Changed own guardrails', c.name);
+      return { ok: true };
     });
 
     r.post('/api/portal/keys', async (req) => {

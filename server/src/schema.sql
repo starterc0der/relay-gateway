@@ -115,6 +115,10 @@ create table if not exists clients (
   created_at timestamptz not null default now()
 );
 
+-- guardrails: set by the admin; portal_guardrails: added by the client in the portal (both apply)
+alter table clients add column if not exists guardrails jsonb not null default '{}';
+alter table clients add column if not exists portal_guardrails jsonb not null default '{}';
+
 create table if not exists client_keys (
   id serial primary key,
   client_id int not null references clients(id) on delete cascade,

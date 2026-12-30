@@ -5,6 +5,7 @@ import { decide, cooldownMs } from '../src/keystate.ts';
 import { plan } from '../src/router.ts';
 import { _totpAt, verifyTotp, encrypt, decrypt, secretHash } from '../src/core.ts';
 import { ipAllowed } from '../src/admin/util.ts';
+import { compileGuard, guardInput, maskPii, outputBlocked, outputScanner, validGuardrails } from '../src/guardrails.ts';
 
 const H = (h: Record<string, string>) => new Headers(h);
 const S = { failure_threshold: 3, cooldown_base_s: 30, cooldown_max_s: 900 };
@@ -187,4 +188,30 @@ test('probe model: per-provider setting, else built-in, else global', async () =
   assert.equal(probeModelFor('nvidia', s), 'nvidia/nemotron-3.5-lightning-30b-a3b'); // built-in
   assert.equal(probeModelFor('openrouter', s), 'liquid/lfm-3-1.7b:free');           // global fallback
   assert.equal(probeModelFor('groq', { probe_model: 'x', probe_models: { groq: '' } }), 'openai/gpt-oss-20b'); // empty = default
+});
+
+test('guardrails: blocked phrases, personal data, system prompt, output scan', () => {
+  assert.equal(compileGuard({}, {}), null);
+  const g = compileGuard({ system_prompt: 'Only incidents.', blocked: ['drop table'] }, { blocked: ['kill'], pii: true, check_output: true })!;
+  // whole words, any case, both sets apply
+  assert.equal(guardInput(g, [{ role: 'user', content: 'please DROP TABLE users' }]).blocked, true);
+  assert.equal(guardInput(g, [{ role: 'user', content: [{ type: 'text', text: 'kill it' }] }]).blocked, true);
+  assert.equal(guardInput(g, [{ role: 'user', content: 'list my skills' }]).blocked, false);
+  // the operator prompt goes first; personal data is masked
+  const r = guardInput(g, [{ role: 'user', content: 'mail a.b@x.io or +91 98765 43210' }]);
+  assert.deepEqual(r.messages, [{ role: 'system', content: 'Only incidents.' }, { role: 'user', content: 'mail [EMAIL] or [PHONE]' }]);
+  assert.equal(maskPii('card 4242 4242 4242 4242, order 4242 4242 4242 4241'), 'card [CARD], order 4242 4242 4242 4241'); // Luhn
+  assert.equal(maskPii('at 2026-12-30 10:15:00 pid 1735550000 ip 10.0.0.12'), 'at 2026-12-30 10:15:00 pid 1735550000 ip 10.0.0.12'); // logs stay intact
+  assert.equal(maskPii('call 9876543210 or (555) 123-4567'), 'call [PHONE] or [PHONE]');
+  // output: non-streamed and streamed (a phrase split across chunks, a prefix of a longer word)
+  assert.equal(outputBlocked(g, [{ message: { content: 'I will kill the process' } }]), true);
+  const s1 = outputScanner(g); assert.equal(s1.push('we can ki'), false); assert.equal(s1.push('ll it'), true);
+  const s2 = outputScanner(g); assert.equal(s2.push('your ki'), false); assert.equal(s2.push('ll'), false); assert.equal(s2.push('s are'), false); assert.equal(s2.end(), false);
+  const s3 = outputScanner(g); assert.equal(s3.push('then kill'), false); assert.equal(s3.end(), true);
+  // validation
+  assert.deepEqual(validGuardrails({ blocked: [' Kill ', 'kill', ''], pii: 'yes' }), { system_prompt: '', blocked: ['kill'], pii: false, check_output: false });
+  assert.throws(() => validGuardrails({ blocked: 'kill' }));
+  assert.throws(() => validGuardrails({ blocked: ['x'.repeat(101)] }));
+  // phrases are literals, not regex
+  assert.equal(guardInput(compileGuard({ blocked: ['a.b'] }, null)!, [{ role: 'user', content: 'axb' }]).blocked, false);
 });

@@ -23,6 +23,7 @@ your app ──► POST /v1/chat/completions  {"model": "smart"}
 - **Key health judged from real traffic**: revoked keys are removed, rate-limited keys cool down until their reset, daily-capped keys come back at UTC midnight. Every 60 s a no-token check catches dead keys early.
 - **Free and paid tiers**: free keys only serve `:free` models. Free usage also shows an *equivalent cost* at the paid model's price.
 - **Clients**: each app gets its own Relay key, with rate limits and optional self-service through the client portal at `/portal`.
+- **Guardrails per client**: a system prompt added to every call, blocked phrases (whole words, checked before any provider is called, optionally on answers too, streams included) and masking of emails, phone numbers and card numbers. You set them on the client page; clients can add their own in the portal but never remove yours. Blocked requests get `400 guardrail_blocked` and show in Logs.
 - **Playground**: send a test request as any client and watch the answer stream in live, with the key, model, latency, cost and every failover try. Answers display formatted Markdown.
 - **Dashboard**:
   - Overview with a live key pool (server-sent events).

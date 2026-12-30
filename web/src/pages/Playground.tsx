@@ -74,7 +74,7 @@ export function Playground() {
   };
 
   const t = res?.trace;
-  const outcome = !res ? null : res.live ? { tone: 'cool', icon: 'pulse', label: 'Streaming…' } : res.stopped ? { tone: 'off', icon: 'pause', label: 'Stopped' } : res.status === 200 && !res.error ? (t?.attempts > 1 ? { tone: 'cool', icon: 'refresh', label: 'Failed over' } : { tone: 'ok', icon: 'okCircle', label: 'Success' }) : { tone: 'down', icon: 'crit', label: 'Failed' };
+  const outcome = !res ? null : res.live ? { tone: 'cool', icon: 'pulse', label: 'Streaming…' } : res.stopped ? { tone: 'off', icon: 'pause', label: 'Stopped' } : t?.error_class === 'guardrail' ? { tone: 'warn', icon: 'shield', label: 'Blocked by guardrail' } : res.status === 200 && !res.error ? (t?.attempts > 1 ? { tone: 'cool', icon: 'refresh', label: 'Failed over' } : { tone: 'ok', icon: 'okCircle', label: 'Success' }) : { tone: 'down', icon: 'crit', label: 'Failed' };
 
   return <>
     <PageHead title="Playground" sub="Send a test request through Relay as a real client and watch which key serves it.">
@@ -128,6 +128,7 @@ export function Playground() {
               {res.text ? <Markdown text={res.text} /> : res.live ? <p className="t3">Waiting for the first word…</p> : !res.error && <p className="t3">{t && t.tokens_out >= Number(f.max_tokens) ? `Empty answer: the model spent all ${f.max_tokens} tokens thinking before it wrote anything. Raise Max tokens and send again.` : '(empty answer)'}</p>}
               {res.error && <p className="fg" style={{ color: 'var(--down)' }}>{res.error}</p>}
             </div>
+            {t?.guard && <GuardPanel g={t.guard} />}
             {t?.attempt_log?.length > 0 && <>
               <div className="sec">Failover path</div>
               <div className="tl">{t.attempt_log.map((a: any, i: number) => {
@@ -144,5 +145,20 @@ export function Playground() {
         </Card>
       </div>
     </div>}
+  </>;
+}
+
+// What the client's guardrails did to this request, and the messages exactly as the model received them.
+function GuardPanel({ g }: { g: any }) {
+  const text = (c: any) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p?.type === 'text').map((p: any) => p.text).join('\n') : '');
+  const rules = [g.system && 'system prompt added', g.phrases && `${g.phrases} blocked phrase${g.phrases > 1 ? 's' : ''} checked${g.output ? ' on the request and the answer' : ' on the request'}`, g.pii && 'personal data hidden'].filter(Boolean);
+  return <>
+    <div className="sec">Guardrails</div>
+    {g.blocked && <div className="callout warn" role="status"><Icon n="shield" /><span>{g.blocked === 'request' ? 'The request matched a blocked phrase. No provider was called and the client got 400 guardrail_blocked.' : 'The answer matched a blocked phrase. The client got guardrail_blocked instead of it.'}</span></div>}
+    <span className="t2">{rules.join(' · ')}</span>
+    {g.blocked !== 'request' && <details><summary className="t2" style={{ cursor: 'pointer' }}>Messages as the model received them</summary>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>{g.sent.map((m: any, i: number) =>
+        <div key={i} className="code" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><span className="t3">{m.role}: </span>{text(m.content)}</div>)}</div>
+    </details>}
   </>;
 }

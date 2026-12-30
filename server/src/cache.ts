@@ -2,11 +2,12 @@
 // so the request path never waits on Postgres.
 import { q, decrypt, redis } from './core.ts';
 import { providers } from './providers/index.ts';
+import { compileGuard, type Guard } from './guardrails.ts';
 
 export interface KeyRow { id: number; provider: string; label: string; tier: 'free' | 'paid'; priority: number; weight: number; tags: string[]; secret: string; freeLimit: number }
 export interface TargetRow { position: number; provider: string; model: string; key_tier: 'free' | 'paid' | 'any'; key_tag: string | null }
 export interface RouteRow { id: number; name: string; strategy: string; max_attempts: number; timeout_ms: number; first_token_ms: number | null; enabled: boolean; targets: TargetRow[] }
-export interface ClientKeyRow { keyId: number; clientId: number; clientName: string; status: string; allowed: string[]; quota: number | null; rpm: number | null; markup: number | null }
+export interface ClientKeyRow { keyId: number; clientId: number; clientName: string; status: string; allowed: string[]; quota: number | null; rpm: number | null; markup: number | null; guard: Guard | null }
 export interface Price { in: number; out: number; isFree: boolean; ref: string | null }
 
 export const cache = {
@@ -31,12 +32,14 @@ export async function refresh() {
   const targets = await q('select * from route_targets order by route_id, position');
   cache.routes = new Map(routes.map((r) => [r.name, { ...r, targets: targets.filter((t) => t.route_id === r.id) }]));
 
-  const ck = await q(`select ck.id, ck.key_hash, ck.status, c.id cid, c.name, c.status cstatus, c.allowed_routes, c.monthly_token_quota, c.rpm_limit, c.markup_pct
+  const ck = await q(`select ck.id, ck.key_hash, ck.status, c.id cid, c.name, c.status cstatus, c.allowed_routes, c.monthly_token_quota, c.rpm_limit, c.markup_pct, c.guardrails, c.portal_guardrails
     from client_keys ck join clients c on c.id = ck.client_id`);
+  const guards = new Map<number, Guard | null>(); // compiled once per client, shared by its keys
+  for (const r of ck) if (!guards.has(r.cid)) guards.set(r.cid, compileGuard(r.guardrails, r.portal_guardrails));
   cache.clientKeys = new Map(ck.map((r) => [r.key_hash, {
     keyId: r.id, clientId: r.cid, clientName: r.name,
     status: r.status === 'active' && r.cstatus === 'active' ? 'active' : r.cstatus === 'suspended' ? 'suspended' : 'revoked',
-    allowed: r.allowed_routes, quota: r.monthly_token_quota, rpm: r.rpm_limit, markup: r.markup_pct,
+    allowed: r.allowed_routes, quota: r.monthly_token_quota, rpm: r.rpm_limit, markup: r.markup_pct, guard: guards.get(r.cid) ?? null,
   }]));
 
   const prices = await q('select provider, model, input_per_m, output_per_m, is_free, ref_model from model_prices');

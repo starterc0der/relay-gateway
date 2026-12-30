@@ -7,6 +7,7 @@ import { plan, isFreeModel, upstreamBody as toUpstream, MAX_TOKENS_CAP } from '.
 import { getStates, setState, applyError, disableModel, type BreakerSettings } from './keystate.ts';
 import { adapter } from './providers/index.ts';
 import type { Classified } from './providers/types.ts';
+import { guardInput, outputBlocked, outputScanner } from './guardrails.ts';
 
 type Attempt = { key: string; keyId: number; model: string; status: number; cls?: string; message?: string; ms: number };
 
@@ -110,6 +111,7 @@ export function registerGateway(app: FastifyInstance) {
     const tried = new Set<number>(); // keys ruled out for this request by a key-level error
     let lastErr: Classified | null = null;
 
+    let guardTrace: unknown = null; // Playground only: what the guardrails did, including the messages as sent upstream
     const emit = async (e: { status: string; http: number; cls?: string | null; key?: KeyRow; model?: string; tin?: number; tout?: number; estimated?: boolean }) => {
       const tin = e.tin ?? 0, tout = e.tout ?? 0;
       const { cost, listCost } = e.key && e.model ? priceOf(e.key.provider, e.model, tin, tout) : { cost: 0, listCost: 0 };
@@ -121,7 +123,7 @@ export function registerGateway(app: FastifyInstance) {
       };
       // shortcut: keeps the last ~10k events (fits a 25 MB Redis); the worker copies them to Postgres within seconds, so only a worker outage longer than 10k requests loses usage rows. Raise with a bigger Redis.
       const p = redis.pipeline().xadd('stream:usage', 'MAXLEN', '~', '10000', '*', 'e', JSON.stringify(ev));
-      if (isInternal(req)) p.set(`trace:${requestId}`, JSON.stringify({ ...ev, key_label: e.key?.label ?? null }), 'EX', 600); // read back by the Playground
+      if (isInternal(req)) p.set(`trace:${requestId}`, JSON.stringify({ ...ev, key_label: e.key?.label ?? null, guard: guardTrace }), 'EX', 600); // read back by the Playground
       const delta = tin + tout - reserved; reserved = 0; // replace the reservation with what was really used
       if (delta) p.incrby(quotaKey, delta).expire(quotaKey, 40 * 86400);
       await p.exec();
@@ -136,6 +138,16 @@ export function registerGateway(app: FastifyInstance) {
       else if (err.cls === 'model') void confirmModelGone(key, model, err.message);
       else await applyError(key.id, err, breaker);
     };
+
+    // Guardrails run after the rate limit and before any provider call; emit() hands back the quota reservation.
+    const g = ck.guard;
+    if (g) {
+      const r = guardInput(g, body.messages);
+      if (isInternal(req)) guardTrace = { system: !!g.system, phrases: g.phrases, pii: g.pii, output: g.output, blocked: r.blocked ? 'request' : null, sent: r.messages };
+      if (r.blocked) { await emit({ status: 'failed', http: 400, cls: 'guardrail' }); return fail(reply, 400, 'guardrail_blocked', 'This request was blocked by a guardrail'); }
+      body.messages = r.messages;
+    }
+    const scan = g?.output && g.match ? g : null;
 
     outer: for (const step of steps) {
       for (const key of step.keys) {
@@ -175,14 +187,23 @@ export function registerGateway(app: FastifyInstance) {
             const tin = j.usage?.prompt_tokens, tout = j.usage?.completion_tokens;
             const estimated = tin == null;
             await redis.hset('lat', String(key.id), String(Date.now() - t0));
-            await emit({ status: attempts.length > 1 ? 'failed_over' : 'success', http: 200, key, model: step.target.model, tin: tin ?? estimateTokens(body.messages), tout: tout ?? estimateTokens(j.choices), estimated });
-            return reply.send(j);
+            const blocked = !!scan && outputBlocked(scan, j.choices); // tokens were spent, so they still count
+            if (blocked && guardTrace) (guardTrace as any).blocked = 'answer';
+            await emit({ status: blocked ? 'failed' : attempts.length > 1 ? 'failed_over' : 'success', http: blocked ? 400 : 200, cls: blocked ? 'guardrail' : null, key, model: step.target.model, tin: tin ?? estimateTokens(body.messages), tout: tout ?? estimateTokens(j.choices), estimated });
+            return blocked ? fail(reply, 400, 'guardrail_blocked', 'The answer was blocked by a guardrail') : reply.send(j);
           }
 
           // Streaming: fail over only until the first real chunk is sent.
           // shortcut: a stream that stalls after its first token stays open until the client gives up; add an idle timeout if that shows up
-          const out = await pipeStream(res, reply, (status, errBody) => a.classify(status, res.headers, errBody), () => clearTimeout(timer));
+          const out = await pipeStream(res, reply, (status, errBody) => a.classify(status, res.headers, errBody), () => clearTimeout(timer), scan ? outputScanner(scan) : null);
           clearTimeout(timer);
+          const tokens = () => ({ tin: out.usage?.prompt_tokens ?? estimateTokens(body.messages), tout: out.usage?.completion_tokens ?? Math.ceil(out.chars / 4), estimated: !out.usage });
+          if (out.blocked) { // before commit nothing was sent, so answer with a plain error
+            if (guardTrace) (guardTrace as any).blocked = 'answer';
+            record(200);
+            await emit({ status: 'failed', http: out.committed ? 200 : 400, cls: 'guardrail', key, model: step.target.model, ...tokens() });
+            return out.committed ? undefined : fail(reply, 400, 'guardrail_blocked', 'The answer was blocked by a guardrail');
+          }
           if (!out.committed) {
             const err = slow ? slowErr : out.error!;
             record(err.status, err); lastErr = err;
@@ -193,10 +214,7 @@ export function registerGateway(app: FastifyInstance) {
           record(out.error ? out.error.status : 200, out.error ?? undefined);
           if (out.error) await onKeyError(key, step.target.model, out.error);
           else await redis.hset('lat', String(key.id), String(Date.now() - t0));
-          await emit({
-            status: out.error ? 'failed' : attempts.length > 1 ? 'failed_over' : 'success', http: 200, cls: out.error?.cls, key, model: step.target.model,
-            tin: out.usage?.prompt_tokens ?? estimateTokens(body.messages), tout: out.usage?.completion_tokens ?? Math.ceil(out.chars / 4), estimated: !out.usage,
-          });
+          await emit({ status: out.error ? 'failed' : attempts.length > 1 ? 'failed_over' : 'success', http: 200, cls: out.error?.cls, key, model: step.target.model, ...tokens() });
           return;
         } catch (e: any) {
           clearTimeout(timer);
@@ -220,19 +238,32 @@ export function registerGateway(app: FastifyInstance) {
  * Reads an upstream SSE response. Buffers until the first real chunk; if an
  * error arrives first, nothing is sent and the caller can try another key.
  */
-async function pipeStream(res: Response, reply: FastifyReply, classify: (status: number, body: any) => Classified, onCommit: () => void) {
-  const out = { committed: false, error: null as Classified | null, usage: null as any, chars: 0 };
+async function pipeStream(res: Response, reply: FastifyReply, classify: (status: number, body: any) => Classified, onCommit: () => void, scan: ReturnType<typeof outputScanner> | null) {
+  const out = { committed: false, error: null as Classified | null, usage: null as any, chars: 0, blocked: false };
   const reader = res.body!.getReader();
   const dec = new TextDecoder();
   let buf = '';
-  const pending: string[] = [];
   const write = (s: string) => reply.raw.write(s);
+  // With an output guardrail, each event is held until the next one passes the check, because a word is only
+  // judged once it ends: the event holding the match is never sent, and the client gets an error event instead.
+  let held: string | null = null;
+  const flush = () => { if (held) write(held); held = null; };
+  const send = (event: string) => {
+    if (!out.committed) commit();
+    if (!scan) return write(event);
+    flush(); held = event;
+  };
+  const block = async () => {
+    out.blocked = true;
+    await reader.cancel().catch(() => {});
+    if (out.committed) { write(`data: ${JSON.stringify({ error: { code: 'guardrail_blocked', message: 'The answer was blocked by a guardrail' } })}\n\n`); reply.raw.end(); }
+    return out;
+  };
   const commit = () => {
     reply.hijack();
     reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Relay-Request-Id': String(reply.getHeader('X-Relay-Request-Id')) });
     out.committed = true;
     onCommit();
-    pending.splice(0).forEach(write);
   };
   try {
     while (true) {
@@ -244,19 +275,25 @@ async function pipeStream(res: Response, reply: FastifyReply, classify: (status:
         const event = buf.slice(0, i + 2); buf = buf.slice(i + 2);
         const data = event.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
         if (!data) { if (out.committed) write(event); continue; } // comments / keep-alives
+        if (data === '[DONE]') { if (scan?.end()) return block(); flush(); }
         if (data !== '[DONE]') {
           let j: any; try { j = JSON.parse(data); } catch { j = null; }
           if (j?.error) {
             out.error = classify(Number(j.error.code) || 500, j);
             if (!out.committed) { await reader.cancel().catch(() => {}); return out; }
-            write(event); break;
+            flush(); write(event); break;
           }
           if (j?.usage) out.usage = j.usage;
-          for (const c of j?.choices ?? []) out.chars += (c.delta?.content ?? '').length;
+          let d = '';
+          for (const c of j?.choices ?? []) d += c.delta?.content ?? '';
+          out.chars += d.length;
+          if (d && scan?.push(d)) return block();
         }
-        if (!out.committed) { pending.push(event); commit(); } else write(event);
+        send(event);
       }
     }
+    if (out.committed && !out.error && scan?.end()) return block(); // upstream ended without [DONE]
+    flush();
     if (!out.committed) { // stream ended with nothing useful
       out.error = { cls: 'provider', status: 502, message: 'Empty stream from upstream' };
       return out;
@@ -264,6 +301,7 @@ async function pipeStream(res: Response, reply: FastifyReply, classify: (status:
   } catch (e: any) {
     if (!out.committed) { out.error = { cls: 'provider', status: 0, message: e.message }; return out; }
     out.error = { cls: 'provider', status: 0, message: e.message };
+    flush();
     write(`data: ${JSON.stringify({ error: { code: 'upstream_error', message: 'Upstream stream failed' } })}\n\n`);
   }
   reply.raw.end();

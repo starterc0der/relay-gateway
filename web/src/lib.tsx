@@ -157,6 +157,7 @@ export const ERROR_LABEL: Record<string, { label: string; icon: string }> = {
   model: { label: 'Model unavailable', icon: 'ban' },
   client: { label: 'Client request error', icon: 'info' },
   route_exhausted: { label: 'Route exhausted', icon: 'crit' },
+  guardrail: { label: 'Blocked by guardrail', icon: 'shield' },
 };
 export const SEV: Record<string, { cls: string; icon: string; label: string }> = {
   critical: { cls: 'crit', icon: 'crit', label: 'Critical' },

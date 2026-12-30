@@ -5,6 +5,7 @@ import {
   fmtNum, fmtUsd, fmtPct, fmtDate, fmtDateTime, ago, initials, delta, ERROR_LABEL, PROVIDER_NAME,
 } from '../lib';
 import { CurlSnippet } from './Clients';
+import { GuardrailsCard } from './Guardrails';
 
 export function ClientDetail() {
   const { id } = useParams();
@@ -84,6 +85,10 @@ export function ClientDetail() {
       </Card></div>
     </div>
 
+    <GuardrailsCard key={JSON.stringify(c.guardrails)} title="Guardrails" sub="your rules for this client; always apply" value={c.guardrails}
+      onSave={async (g) => { await api(`/api/admin/clients/${c.id}`, { method: 'PATCH', body: { guardrails: g } }); void reload(); }}
+      note={<OwnRules g={c.portal_guardrails} portal={c.portal} />} />
+
     <Card title="Relay API keys" sub="shown once, then masked" body={false} right={<button className="btn sm pri" onClick={issue}><Icon n="plus" />Issue API key</button>}>
       <table className="tbl"><thead><tr><th>Label</th><th>Key</th><th>Created</th><th>Last used</th><th>Status</th><th /></tr></thead>
         <tbody>{data.keys.map((k: any) => <tr key={k.id}><td className="fg">{k.name}</td><td className="mono t2">{k.prefix}</td><td className="t2">{fmtDate(k.created_at)}</td><td className="t2">{ago(k.last_used_at)}</td>
@@ -97,6 +102,12 @@ export function ClientDetail() {
 
     {edit && <EditClient c={c} routes={f0?.routes ?? []} onClose={() => setEdit(false)} onSaved={() => { setEdit(false); void reload(); }} onDeleted={() => nav('/clients')} />}
   </>;
+}
+
+// What the client added in the portal, read-only here: their rules add to yours and can't remove them.
+function OwnRules({ g, portal }: { g: any; portal: boolean }) {
+  const parts = [g?.system_prompt && 'a system prompt', g?.blocked?.length && `${g.blocked.length} blocked phrase${g.blocked.length > 1 ? 's' : ''}`, g?.pii && 'personal data hidden', g?.check_output && 'answers checked'].filter(Boolean);
+  return <div className="callout"><Icon n="info" /><span>{parts.length ? <>The client also set {parts.join(', ')} in the portal{g.blocked?.length ? <>: <span className="mono">{g.blocked.join(', ')}</span></> : ''}.</> : portal ? 'The client has not added rules of their own in the portal.' : 'Enable the portal (Edit limits) to let the client add rules of their own.'}</span></div>;
 }
 
 function IssueKeyModal({ c, model, onIssued, onClose }: { c: any; model: string; onIssued: () => void; onClose: () => void }) {
