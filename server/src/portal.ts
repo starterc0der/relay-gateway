@@ -68,9 +68,10 @@ export function registerPortal(app: FastifyInstance) {
 
     // The client's own guardrails; they add to the operator's and can't remove them.
     r.put('/api/portal/guardrails', async (req) => {
-      const c = await q1('update clients set portal_guardrails=$2 where id=$1 returning name', [req.clientId, JSON.stringify(validGuardrails(req.body))]);
+      const guardrails = validGuardrails(req.body);
+      const c = await q1('update clients set portal_guardrails=$2 where id=$1 returning name', [req.clientId, JSON.stringify(guardrails)]);
       await audit('client portal', 'Changed own guardrails', c.name);
-      return { ok: true };
+      return { ok: true, guardrails };
     });
 
     r.post('/api/portal/keys', async (req) => {

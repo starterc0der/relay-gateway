@@ -89,10 +89,11 @@ export function registerClients(r: FastifyInstance) {
       [id, b.name ?? c.name, b.contact_email ?? c.contact_email, b.plan ?? c.plan, b.allowed_routes ?? c.allowed_routes, lim.monthly_token_quota, lim.rpm_limit, lim.markup_pct, b.notes ?? c.notes]);
     // a new portal password also logs out every existing portal session of this client
     if (b.portal_password) { await q('update clients set portal_password_hash=$2 where id=$1', [id, await hashPassword(b.portal_password)]); await q('delete from portal_sessions where client_id=$1', [id]); }
-    if (b.guardrails !== undefined) { await q('update clients set guardrails=$2 where id=$1', [id, JSON.stringify(validGuardrails(b.guardrails))]); await audit(req.admin!.email, 'Changed guardrails', b.name ?? c.name); }
+    const guardrails = b.guardrails === undefined ? undefined : validGuardrails(b.guardrails);
+    if (guardrails) { await q('update clients set guardrails=$2 where id=$1', [id, JSON.stringify(guardrails)]); await audit(req.admin!.email, 'Changed guardrails', b.name ?? c.name); }
     if (b.portal_password === null) { await q('update clients set portal_password_hash=null where id=$1', [id]); await q('delete from portal_sessions where client_id=$1', [id]); }
     await audit(req.admin!.email, 'Edited client limits', b.name ?? c.name);
-    return { ok: true };
+    return { ok: true, guardrails };
   });
 
   r.post('/api/admin/clients/:id/status', async (req) => {

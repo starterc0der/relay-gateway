@@ -84,8 +84,8 @@ function PortalHome({ data, theme, reload }: { data: any; theme: string; reload:
             <tbody>{data.keys.map((k: any) => <tr key={k.id}><td className="fg">{k.name}</td><td className="mono t2">{k.prefix}</td><td className="t2">{fmtDate(k.created_at)}</td><td className="t2">{ago(k.last_used_at)}</td>
               <td className="r">{k.status === 'active' ? <button className="btn sm dng" onClick={async () => { if (confirm(`Revoke ${k.name}? Requests using it fail immediately.`)) { await api(`/api/portal/keys/${k.id}`, { method: 'DELETE' }); reload(); } }}>Revoke</button> : <St tone="off">Revoked</St>}</td></tr>)}</tbody></table>
         </Card>
-        <GuardrailsCard key={JSON.stringify(data.guardrails)} title="Your guardrails" sub="checked on every request from your keys" value={data.guardrails}
-          onSave={async (g) => { await api('/api/portal/guardrails', { method: 'PUT', body: g }); reload(); }}
+        <GuardrailsCard title="Your guardrails" sub="checked on every request from your keys" value={data.guardrails}
+          onSave={async (g) => { const r = await api('/api/portal/guardrails', { method: 'PUT', body: g }); reload(); return r.guardrails; }}
           note={data.guardrails.operator && <div className="callout"><Icon n="info" /><span>Your provider has also set guardrails for your account. Those always apply alongside yours.</span></div>} />
         <div className="row">
           <div className="c6"><Card title="Quickstart" sub="point your bot at one endpoint; Relay fails over for you">

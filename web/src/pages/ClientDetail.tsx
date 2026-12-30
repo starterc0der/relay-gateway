@@ -85,8 +85,8 @@ export function ClientDetail() {
       </Card></div>
     </div>
 
-    <GuardrailsCard key={JSON.stringify(c.guardrails)} title="Guardrails" sub="your rules for this client; always apply" value={c.guardrails}
-      onSave={async (g) => { await api(`/api/admin/clients/${c.id}`, { method: 'PATCH', body: { guardrails: g } }); void reload(); }}
+    <GuardrailsCard title="Guardrails" sub="your rules for this client; always apply" value={c.guardrails}
+      onSave={async (g) => { const r = await api(`/api/admin/clients/${c.id}`, { method: 'PATCH', body: { guardrails: g } }); void reload(); return r.guardrails; }}
       note={<OwnRules g={c.portal_guardrails} portal={c.portal} />} />
 
     <Card title="Relay API keys" sub="shown once, then masked" body={false} right={<button className="btn sm pri" onClick={issue}><Icon n="plus" />Issue API key</button>}>
